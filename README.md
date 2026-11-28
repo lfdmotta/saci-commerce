@@ -1,6 +1,6 @@
 # saci-commerce
 
-Os serviços públicos da **Saci**, o marketplace que conecta artesãos a quem compra: a vitrine aberta (catálogo, busca, vitrines, avaliações, frete), a compra (checkout, pedidos) e o painel do artesão (anúncios, imagens, vendas, equipe, atendimento). 
+Os serviços públicos da **Saci**, o marketplace que conecta artesãos a quem compra: a vitrine aberta (catálogo, busca, vitrines, avaliações, frete), a experiência de compra (checkout, pedidos) e o painel do artesão (anúncios, imagens, vendas, equipe, atendimento). 
 
 | | |
 | --- | --- |
