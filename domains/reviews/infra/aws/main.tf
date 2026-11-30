@@ -15,10 +15,12 @@ module "domain" {
   data_class  = "C2"
 
   tables = {
-    main = { data_class = "C2" }
+    main = { data_class = "C2", stream = true }
   }
 
   functions = {
+    privacy = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    relay   = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api     = { role = "api", description = "reviews-api: avaliações e resumo", tables_write = ["main"], invoke_internal = true }
     migrate = { role = "migrate", description = "Avaliações de exemplo (fora de produção)", timeout_seconds = 300, tables_write = ["main"] }
   }
@@ -26,6 +28,14 @@ module "domain" {
   routes = {
     "GET /v1/reviews/storefronts/{url_name}" = { access = "public", function = "api" }
     "POST /v1/reviews/me/reviews"            = { access = "user", function = "api" }
+  }
+
+  subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
   }
 
   internal_targets = local.internal_targets

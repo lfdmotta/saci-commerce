@@ -37,7 +37,9 @@ variable "functions" {
   description = <<-EOT
     Funções do domínio, todas do mesmo ZIP: `role` vira `SACI_FUNCTION`. `tables_read` e
     `tables_write` são chaves de `tables` ou ARNs; `invoke_internal` libera as chamadas
-    internas declaradas em `internal_targets`.
+    internas declaradas em `internal_targets`; `invoke_principals` são os papéis (inclusive
+    de outra conta) que invocam a função diretamente, como o `privacy-orchestrator` do
+    saci-identity na exclusão de conta (história 40).
   EOT
   type = map(object({
     role                    = string
@@ -49,6 +51,7 @@ variable "functions" {
     tables_write            = optional(list(string), [])
     invoke_internal         = optional(bool, false)
     extra_policy_json       = optional(string)
+    invoke_principals       = optional(list(string), [])
     reserved_concurrency    = optional(number, -1)
     provisioned_concurrency = optional(number, 0)
   }))

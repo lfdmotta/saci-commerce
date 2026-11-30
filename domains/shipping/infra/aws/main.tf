@@ -95,6 +95,7 @@ module "domain" {
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "shipping-api: CEP, cotação e etiqueta", tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.files_policy }
     internal = { role = "internal", description = "CEP e cotação para sellers e checkout", tables_read = ["main"], invoke_internal = true, environment = local.env }
     labels   = { role = "labels", description = "Compra a etiqueta na peça pronta e guarda o rastreio", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.files_policy }
@@ -109,6 +110,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     labels = { function = "labels", description = "Etiqueta e rastreio", event_types = ["orders.sale.ready.v1", "orders.sale.shipped.v1"] }
   }
 

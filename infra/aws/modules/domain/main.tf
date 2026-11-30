@@ -215,14 +215,15 @@ module "function" {
 
   environment = merge(local.common_env, { SACI_FUNCTION = each.value.role }, each.value.environment)
 
-  policy_json              = data.aws_iam_policy_document.function[each.key].json
-  permissions_boundary_arn = var.permissions_boundary_arn
-  log_retention_days       = var.log_retention_days
-  logs_kms_key_arn         = local.key_arn
-  kms_key_arn              = local.key_arn
-  tracing                  = !local.is_local
-  reserved_concurrency     = each.value.reserved_concurrency
-  provisioned_concurrency  = local.is_local ? 0 : each.value.provisioned_concurrency
+  policy_json                 = data.aws_iam_policy_document.function[each.key].json
+  permissions_boundary_arn    = var.permissions_boundary_arn
+  log_retention_days          = var.log_retention_days
+  short_log_retention_allowed = var.environment != "prod"
+  logs_kms_key_arn            = local.key_arn
+  kms_key_arn                 = local.key_arn
+  tracing                     = !local.is_local
+  reserved_concurrency        = each.value.reserved_concurrency
+  provisioned_concurrency     = local.is_local ? 0 : each.value.provisioned_concurrency
 
   vpc = local.is_local ? null : {
     vpc_id                  = local.network["vpc-id"]
@@ -319,6 +320,26 @@ resource "aws_lambda_permission" "schedule" {
   qualifier     = "live"
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.schedule[each.key].arn
+}
+
+# Chamada interna de outra conta (o privacy-orchestrator do saci-identity, história 40):
+# só os papéis declarados invocam.
+locals {
+  invoke_grants = merge([
+    for k, f in var.functions : {
+      for p in f.invoke_principals : "${k}|${p}" => { function = k, principal = p }
+    }
+  ]...)
+}
+
+resource "aws_lambda_permission" "internal" {
+  for_each = local.invoke_grants
+
+  statement_id  = "internal-${substr(sha1(each.key), 0, 16)}"
+  action        = "lambda:InvokeFunction"
+  function_name = module.function[each.value.function].function_name
+  qualifier     = "live"
+  principal     = each.value.principal
 }
 
 # Migrações de dados depois de cada implantação (idempotentes; ver `src/seed.rs` do serviço).

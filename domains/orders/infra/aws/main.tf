@@ -20,8 +20,9 @@ module "domain" {
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "orders-api: compras e vendas", tables_write = ["main"], invoke_internal = true }
-    internal = { role = "internal", description = "Pedido do checkout e leituras de vendas para outros domínios", tables_write = ["main"], invoke_internal = true }
+    internal = { role = "internal", description = "Pedido do checkout e leituras de vendas para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = var.identity_privacy_callers }
     progress = { role = "progress", description = "Etiqueta, entrega e repasse por eventos", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
     relay    = { role = "relay", description = "Outbox dos pedidos para o barramento", tables_read = ["main"] }
     migrate  = { role = "migrate", description = "Compras e vendas de exemplo (fora de produção)", timeout_seconds = 300, tables_write = ["main"], invoke_internal = true }
@@ -38,6 +39,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     progress = {
       function    = "progress"
       description = "Ciclo das vendas"

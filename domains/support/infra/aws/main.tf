@@ -18,8 +18,9 @@ module "domain" {
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "support-api: chamados", tables_write = ["main"], invoke_internal = true }
-    internal = { role = "internal", description = "Chamados abertos para o painel", tables_read = ["main"] }
+    internal = { role = "internal", description = "Chamados abertos para o painel", tables_read = ["main"], invoke_principals = var.identity_privacy_callers }
     handoffs = { role = "handoffs", description = "Abre o chamado no repasse da Caipora", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
     relay    = { role = "relay", description = "Outbox dos chamados para o barramento", tables_read = ["main"] }
     migrate  = { role = "migrate", description = "Chamados de exemplo (fora de produção)", timeout_seconds = 120, tables_write = ["main"] }
@@ -33,6 +34,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     handoffs = { function = "handoffs", description = "Repasse da Caipora", event_types = ["assistant.handoff.requested.v1"] }
   }
 

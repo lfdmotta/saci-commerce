@@ -33,6 +33,8 @@ module "domain" {
   }
 
   functions = {
+    privacy         = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    closure         = { role = "closure", description = "Anúncios da vitrine que sai do ar, volta ou é encerrada (história 40)", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api             = { role = "api", description = "catalog-api: ficha, atributos e anúncios do artesão", tables_write = ["main"], invoke_internal = true }
     search          = { role = "search", description = "search-indexer: busca, listas, diretório e vitrine", memory_mb = 512, tables_read = ["search"], environment = { SEARCH_SNAPSHOT_SECS = "30" } }
     internal        = { role = "internal", description = "Estoque e leituras do catálogo para outros domínios", tables_write = ["main"], invoke_internal = true }
@@ -62,6 +64,16 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
+    closure = {
+      function    = "closure"
+      description = "Vitrine em encerramento, reaberta ou encerrada (história 40)"
+      event_types = ["sellers.storefront.closing.v1", "sellers.storefront.reopened.v1", "sellers.storefront.closed.v1"]
+    }
     indexer = {
       function    = "indexer"
       description = "Projeção de busca"

@@ -77,3 +77,9 @@ variable "alarm_topic_arn" {
   type        = string
   default     = null
 }
+
+variable "identity_privacy_callers" {
+  description = "Papéis do privacy-orchestrator (saci-identity) que chamam a função `internal` na exclusão de conta (história 40): `closure_blockers` e, no support, o chamado antifraude. Em prod, ARNs da Identity-Prod."
+  type        = list(string)
+  default     = []
+}
