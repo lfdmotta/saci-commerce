@@ -442,6 +442,8 @@ impl InternalHandler for Orders {
                     let order = self.order(&payload::<OrderRef>(body)?.order_id).await?;
                     reply(&json!({ "account_id": order.account_id, "sale_ids": order.sale_ids }))
                 }
+                // Exclusão de conta (história 40): ver o módulo privacy.
+                "closure_blockers" => reply(&self.closure_blockers(payload(body)?).await?),
                 _ => Err(unknown_op("orders", op)),
             }
         })

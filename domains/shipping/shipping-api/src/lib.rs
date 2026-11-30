@@ -354,3 +354,26 @@ impl Consumer for LabelBuyer {
         })
     }
 }
+
+/// Exclusão de conta (história 40): As etiquetas e o rastreio são por venda e ficam pelo prazo do consumidor; não há índice por conta a apagar.
+mod privacy {
+    use saci_commerce_kit::privacy::{Counts, PrivacyParticipant, PrivacySubject};
+    use saci_commerce_kit::store::DocumentStore;
+    use saci_commerce_kit::{BoxFut, Problem};
+
+    use super::Shipping;
+
+    impl PrivacyParticipant for Shipping {
+        fn domain(&self) -> &'static str {
+            "shipping"
+        }
+
+        fn store(&self) -> &dyn DocumentStore {
+            self.store.as_ref()
+        }
+
+        fn execute<'a>(&'a self, _s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
+            Box::pin(async { Ok(Counts::default()) })
+        }
+    }
+}

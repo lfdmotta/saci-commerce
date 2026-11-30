@@ -38,6 +38,20 @@ async fn main() -> Result<(), Error> {
     match function.as_str() {
         "api" => run_http(Arc::new(customers)).await,
         "profiles" => run_consumer(store, vec![Arc::new(ProfileCreator(customers))], clock).await,
+        // Outbox (o privacy.fulfilled.v1, história 40) para o barramento.
+        "relay" => saci_commerce_kit::aws::lambda::run_relay(&config).await,
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&customers.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(customers),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
+            .await
+        }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),
     }
 }

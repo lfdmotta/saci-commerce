@@ -37,6 +37,8 @@ use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod privacy;
+
 /// Dependências do serviço.
 #[derive(Debug, Clone)]
 pub struct Reviews {
@@ -112,6 +114,10 @@ pub struct ReviewRecord {
     pub photos: Option<Vec<Value>>,
     /// `published` ou `in_review`.
     pub status: String,
+    /// Conta de quem escreveu (para a exclusão de conta, história 40). Nunca
+    /// sai na API; some quando a conta é excluída.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 impl ReviewRecord {
@@ -120,6 +126,7 @@ impl ReviewRecord {
         if let Some(o) = v.as_object_mut() {
             o.remove("storefront_id");
             o.remove("status");
+            o.remove("account_id");
         }
         v
     }
@@ -286,6 +293,7 @@ impl Reviews {
                 } else {
                     "published".into()
                 },
+                account_id: Some(account.clone()),
             };
             self.save(&write.sale_id, &review).await?;
             Ok(Response::json(
@@ -305,6 +313,13 @@ impl Reviews {
                 "REVIEW",
                 &json!({ "review_id": review.review_id }),
             )?)];
+            if let Some(account) = &review.account_id {
+                ops.push(WriteOp::put(Item::new(
+                    privacy::account_key(account),
+                    &review.review_id,
+                    &json!({ "sale_id": sale_id, "storefront_id": review.storefront_id, "sk": sk, "status": review.status }),
+                )?));
+            }
             if review.status == "published" {
                 let current = self
                     .store

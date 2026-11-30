@@ -173,6 +173,10 @@ pub struct ListingRecord {
     pub photos: Vec<Photo>,
     /// Situação.
     pub status: ListingStatus,
+    /// Pausado pela exclusão da conta da pessoa responsável (história 40): a
+    /// reativação publica de novo só estes.
+    #[serde(default)]
+    pub paused_by_closure: bool,
     /// Selos definidos pela curadoria ou calculados na escrita.
     #[serde(default)]
     pub curated_badges: Vec<String>,

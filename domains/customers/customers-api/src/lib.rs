@@ -460,3 +460,40 @@ impl Consumer for ProfileCreator {
         })
     }
 }
+
+/// Exclusão de conta (história 40): na execução, saem o perfil (nome preferido
+/// e referência do endereço) e os favoritos. O endereço em si é do cofre.
+mod privacy {
+    use saci_commerce_kit::privacy::{Counts, PrivacyParticipant, PrivacySubject};
+    use saci_commerce_kit::store::{DocumentStore, StoreExt, WriteOp};
+    use saci_commerce_kit::{BoxFut, Problem};
+
+    use super::Customers;
+
+    impl PrivacyParticipant for Customers {
+        fn domain(&self) -> &'static str {
+            "customers"
+        }
+
+        fn store(&self) -> &dyn DocumentStore {
+            self.store.as_ref()
+        }
+
+        fn execute<'a>(&'a self, s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
+            Box::pin(async move {
+                let mut counts = Counts::default();
+                for item in self
+                    .store
+                    .query_all(format!("ACC#{}", s.account_id), String::new())
+                    .await?
+                {
+                    self.store
+                        .write(vec![WriteOp::delete(item.pk, item.sk)])
+                        .await?;
+                    counts.erased += 1;
+                }
+                Ok(counts)
+            })
+        }
+    }
+}

@@ -15,6 +15,7 @@
 pub mod api;
 pub mod internal;
 pub mod model;
+pub mod privacy;
 pub mod seed;
 
 pub use api::Sellers;

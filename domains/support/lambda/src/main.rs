@@ -6,6 +6,7 @@
 //! | `internal` | Invocação direta | chamados abertos (painel) |
 //! | `handoffs` | Fila de `assistant.handoff.requested.v1` | abre o chamado |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
+//! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //! | `migrate` | Terraform | chamados de exemplo (fora de produção) |
 
 use std::sync::Arc;
@@ -50,6 +51,18 @@ async fn main() -> Result<(), Error> {
                     Ok(json!({ "applied": applied }))
                 }
             })
+            .await
+        }
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&support.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(support),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
             .await
         }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),

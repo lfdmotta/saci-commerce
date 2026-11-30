@@ -7,6 +7,7 @@
 //! | `storefront_by_url` | `reviews` | A vitrine de um endereço |
 //! | `storefront_summary` | `orders`, `notifications`, `support` | Nome, endereço e responsável |
 //! | `storefront_members` | `notifications` | Contas com acesso à vitrine |
+//! | `closure_blockers` | `identity` (`privacy-orchestrator`) | Papéis, vitrines e efeitos da exclusão de conta (história 40; ver [`crate::privacy`]) |
 //!
 //! O consumidor `sellers-workspace` atualiza as contagens do painel (peças,
 //! vendas a fazer, chamados abertos), tira a vitrine do rascunho na primeira
@@ -87,6 +88,14 @@ impl InternalHandler for Sellers {
                         }
                     }
                     reply(&json!({ "accounts": accounts }))
+                }
+                "closure_blockers" => {
+                    #[derive(Deserialize)]
+                    struct AccountRef {
+                        account_id: String,
+                    }
+                    let a: AccountRef = payload(body)?;
+                    reply(&self.closure_blockers(&a.account_id).await?)
                 }
                 _ => Err(unknown_op("sellers", op)),
             }

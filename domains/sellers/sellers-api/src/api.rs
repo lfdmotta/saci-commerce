@@ -239,6 +239,13 @@ impl Sellers {
             );
         }
         let (storefront, _) = self.storefront(&url.storefront_id).await?;
+        // Exclusão de conta (história 40): fora do ar na janela e depois.
+        if matches!(
+            storefront.status.as_str(),
+            crate::privacy::CLOSING | crate::privacy::CLOSED
+        ) {
+            return Err(not_found());
+        }
         Ok(Response::ok(&self.public_view(&storefront).await?).public(60))
     }
 
@@ -618,6 +625,7 @@ impl Sellers {
                 "cpf".into()
             },
             status: "draft".into(),
+            paused_from: None,
             location: Location {
                 city: place.city,
                 state: place.state,
@@ -950,7 +958,7 @@ impl Sellers {
         )))
     }
 
-    async fn members(&self, storefront: &str) -> Result<Vec<MemberRecord>, Problem> {
+    pub(crate) async fn members(&self, storefront: &str) -> Result<Vec<MemberRecord>, Problem> {
         let items = self
             .store
             .query_all(keys::storefront(storefront), "MEMBER#".into())
