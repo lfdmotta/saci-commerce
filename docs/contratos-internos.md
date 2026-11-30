@@ -100,3 +100,40 @@ O servidor de desenvolvimento também responde, com o sandbox, as rotas de `/v1/
 ## Pedidos de visitante (#35)
 
 O `orders` consome `identity.account.guest_orders_claimed.v1` `{ account_id, order_ids }` (consumidor `GuestOrderClaim`, na função `progress`): grava a conta no pedido **e em cada venda dele** (avaliações e suporte conferem a conta na venda) e cria o item do histórico com a data da compra. Repetir não faz nada; pedido de outra conta nunca muda de dono; conflito de gravação volta para a fila. O `checkout` também recusa, com `contact-verification-required`, a compra de conta sem nenhum contato confirmado. **TODO:** mandar o número do pedido por e-mail quando houver envio.
+
+## Exclusão de conta (história 40)
+
+Contratos em `saci-contracts` (ADR 0008 de lá): `internal/identity.yaml` (o protocolo de pendências), `internal/sellers.yaml`, `internal/orders.yaml` e `internal/support.yaml`.
+
+**Oferecidas ao `privacy-orchestrator` (saci-identity)**, pela função `internal` de cada domínio, com o papel do orquestrador em `identity_privacy_callers` (em prod, da Identity-Prod):
+
+| Domínio | Operação | Devolve |
+| --- | --- | --- |
+| `sellers` | `closure_blockers` `{ account_id }` | `{ roles, storefront_ids, member_of, effects, blockers }`: a pessoa da equipe não responde pela vitrine (R10) |
+| `orders` | `closure_blockers` `{ account_id, storefront_ids? }` | `purchase-in-progress`, `purchase-return-open`, `sale-in-progress`, `sale-return-open` |
+| `support` | `closure_blockers` | `ticket-open` (de quem compra e das vitrines informadas) |
+| `support` | `open_antifraud_ticket` `{ request_id, account_id, decide_by }` | `{ ticket_id, queue: antifraud }`, idempotente pelo pedido |
+| `support` | `antifraud_queue` | A fila aberta, para o Painel de Controle (pendência P3) |
+
+**Eventos consumidos** (função `privacy` de cada domínio, `saci_commerce_kit::privacy::PrivacyConsumer`):
+
+| Evento | O domínio... |
+| --- | --- |
+| `identity.privacy.requested.v1` | suspende o que é visível, sem apagar (vitrine `closing`, equipe sem acesso, marketing parado) |
+| `identity.privacy.cancelled.v1` | desfaz (a conta foi reativada) |
+| `identity.privacy.execute.v1` | cumpre a trilha e publica `<domínio>.privacy.fulfilled.v1` com as contagens |
+
+O `catalog` também consome `sellers.storefront.{closing,reopened,closed}.v1` (função `closure`).
+
+**Esperadas do cofre**: `retain_addresses` (o `orders` marca os endereços de pedidos com nota fiscal para a guarda legal).
+
+| Domínio | Na execução |
+| --- | --- |
+| `sellers` | Vitrine `closed` (nome e `url_name` reservados, CNPJ mascarado), identidade visual e endereço do ateliê apagados, equipe e convites removidos (com `sellers.team.member_changed.v1`), conferências apagadas |
+| `catalog` | Anúncios `withdrawn` e sem fotos; perfil do diretório apagado |
+| `orders` | Índice `ACC#` e primeiro nome nas vendas apagados; pedidos e vendas ficam |
+| `support` | Chamados com venda: "Cliente excluído"; sem venda: apagados |
+| `reviews` | Avaliação publicada como "Um usuário" (D1), sem cidade, UF e ligação com conta e venda |
+| `customers` | Perfil e favoritos apagados |
+| `notifications` | Aparelhos, tokens de push e preferências apagados |
+| `media`, `shipping`, `checkout` | Só confirmam: não têm índice por conta (pendência P20 para os envios da vitrine) |
