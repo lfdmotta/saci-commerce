@@ -806,3 +806,26 @@ impl Consumer for PaymentEvents {
 pub fn expires_text(epoch: u64) -> String {
     rfc3339_epoch(epoch)
 }
+
+/// Exclusão de conta (história 40): As sagas e a idempotência expiram sozinhas (TTL); não há índice por conta a apagar.
+mod privacy {
+    use saci_commerce_kit::privacy::{Counts, PrivacyParticipant, PrivacySubject};
+    use saci_commerce_kit::store::DocumentStore;
+    use saci_commerce_kit::{BoxFut, Problem};
+
+    use super::Checkout;
+
+    impl PrivacyParticipant for Checkout {
+        fn domain(&self) -> &'static str {
+            "checkout"
+        }
+
+        fn store(&self) -> &dyn DocumentStore {
+            self.store.as_ref()
+        }
+
+        fn execute<'a>(&'a self, _s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
+            Box::pin(async { Ok(Counts::default()) })
+        }
+    }
+}

@@ -53,8 +53,9 @@ module "domain" {
   }
 
   functions = {
+    privacy   = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
     api       = { role = "api", description = "sellers-api: vitrines, abertura, painel e equipe", tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
-    internal  = { role = "internal", description = "Perfil, endereço e equipe das vitrines para outros domínios", tables_read = ["main"], invoke_internal = true, environment = local.env }
+    internal  = { role = "internal", description = "Perfil, endereço e equipe das vitrines para outros domínios", tables_read = ["main"], invoke_internal = true, environment = local.env, invoke_principals = var.identity_privacy_callers }
     workspace = { role = "workspace", description = "Contagens do painel e convites pendentes", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true, environment = local.env }
     relay     = { role = "relay", description = "Outbox das vitrines para o barramento", tables_read = ["main"] }
     migrate   = { role = "migrate", description = "Pares de letras e vitrines de lançamento", timeout_seconds = 300, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
@@ -80,6 +81,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     workspace = {
       function    = "workspace"
       description = "Contagens do painel e convites"

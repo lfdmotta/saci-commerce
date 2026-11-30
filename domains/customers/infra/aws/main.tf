@@ -15,10 +15,12 @@ module "domain" {
   data_class  = "C2"
 
   tables = {
-    main = { data_class = "C2" }
+    main = { data_class = "C2", stream = true }
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    relay    = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api      = { role = "api", description = "customers-api: perfil, endereço, favoritos, novidades", tables_write = ["main"], invoke_internal = true }
     profiles = { role = "profiles", description = "Perfil criado na conta verificada", tables_write = ["main"], invoke_internal = true }
   }
@@ -34,6 +36,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     profiles = { function = "profiles", description = "Conta verificada", event_types = ["identity.account.verified.v1"] }
   }
 

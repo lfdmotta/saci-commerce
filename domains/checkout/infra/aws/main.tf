@@ -102,6 +102,7 @@ module "domain" {
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "checkout-saga: a compra", timeout_seconds = 25, memory_mb = 512, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.policy, reserved_concurrency = 50 }
     payments = { role = "payments", description = "Pix pago ou vencido, cobrança falha", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.policy }
     sweeper  = { role = "sweeper", description = "Compensa sagas paradas", timeout_seconds = 120, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.policy }
@@ -114,6 +115,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     payments = {
       function    = "payments"
       description = "Resultado das cobranças"

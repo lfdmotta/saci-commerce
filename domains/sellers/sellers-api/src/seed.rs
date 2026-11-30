@@ -111,6 +111,7 @@ pub async fn migrate(sellers: &Sellers, allow_fixtures: bool) -> Result<Vec<Stri
             url_name: s.url_name.clone(),
             sells_with: s.sells_with,
             status: s.status,
+            paused_from: None,
             location: s.location,
             business_address_ref: Some(address.reference),
             cnpj_masked: None,

@@ -283,6 +283,7 @@ impl Catalog {
                 attributes: attributes(&write),
                 photos,
                 status: ListingStatus::Published,
+                paused_by_closure: false,
                 curated_badges: derived_badges(&write),
                 materials: materials(&write),
                 tags: Vec::new(),

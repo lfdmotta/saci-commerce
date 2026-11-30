@@ -305,3 +305,26 @@ pub fn valid_sha256_b64(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
+
+/// Exclusão de conta (história 40): Os envios da vitrine encerrada (fotos, logo e capa) saem pelo ciclo de vida do balde; a limpeza por vitrine ainda é pendência (P20).
+mod privacy {
+    use saci_commerce_kit::privacy::{Counts, PrivacyParticipant, PrivacySubject};
+    use saci_commerce_kit::store::DocumentStore;
+    use saci_commerce_kit::{BoxFut, Problem};
+
+    use super::Media;
+
+    impl PrivacyParticipant for Media {
+        fn domain(&self) -> &'static str {
+            "media"
+        }
+
+        fn store(&self) -> &dyn DocumentStore {
+            self.store.as_ref()
+        }
+
+        fn execute<'a>(&'a self, _s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
+            Box::pin(async { Ok(Counts::default()) })
+        }
+    }
+}

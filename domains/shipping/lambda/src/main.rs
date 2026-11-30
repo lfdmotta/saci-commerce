@@ -7,6 +7,7 @@
 //! | `labels` | Fila de `orders.sale.ready/shipped.v1` | compra a etiqueta, guarda o rastreio |
 //! | `hooks` | API regional com mTLS (`hooks.`) | `carrier-webhooks` |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
+//! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //!
 //! Variáveis: `TABLE`, `FILES_BUCKET`, `FILES_BASE_URL`, `FILES_KEY_PAIR_ID` e
 //! `FILES_PRIVATE_KEY_PARAM` (URL assinada do CloudFront; sem elas, assinatura de
@@ -81,6 +82,18 @@ async fn main() -> Result<(), Error> {
         "internal" => run_internal(Arc::new(shipping)).await,
         "labels" => run_consumer(store, vec![Arc::new(LabelBuyer(shipping))], clock).await,
         "relay" => run_relay(&config).await,
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&shipping.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(shipping),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
+            .await
+        }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),
     }
 }

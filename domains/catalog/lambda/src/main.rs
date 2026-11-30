@@ -9,6 +9,7 @@
 //! | `indexer` | Fila de `catalog.listing.*` e `stock.changed` | projeção de busca |
 //! | `artisans` | Fila de `sellers.storefront.*` | perfis do diretório |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
+//! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //! | `migrate` | Terraform (`aws_lambda_invocation`) | sementes e reindexação |
 //!
 //! Variáveis: `TABLE`, `SEARCH_TABLE`, `SACI_ENVIRONMENT`, `SACI_CURSOR_KEY_PARAM`,
@@ -114,6 +115,30 @@ async fn main() -> Result<(), Error> {
                     Ok(json!({ "applied": applied, "search": rebuilt }))
                 }
             })
+            .await
+        }
+        // A vitrine saiu do ar, voltou ou foi encerrada (história 40).
+        "closure" => {
+            let store = std::sync::Arc::clone(&catalog.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_catalog_api::closure::StorefrontClosure(catalog),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
+            .await
+        }
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&catalog.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(catalog),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
             .await
         }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),

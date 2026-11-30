@@ -97,8 +97,13 @@ pub struct StorefrontRecord {
     pub url_name: String,
     /// `cpf` ou `cnpj`.
     pub sells_with: String,
-    /// `draft` até a primeira peça publicada; depois `published`.
+    /// `draft` até a primeira peça publicada; depois `published`. Na exclusão
+    /// da conta da pessoa responsável (história 40): `closing` na janela de
+    /// 72 h (fora do ar, reversível) e `closed` depois.
     pub status: String,
+    /// A situação de antes do `closing`, para a reativação devolver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_from: Option<String>,
     /// Cidade e UF.
     pub location: Location,
     /// Referência ao endereço do ateliê no cofre (`addr_`).

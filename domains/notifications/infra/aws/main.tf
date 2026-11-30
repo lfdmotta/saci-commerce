@@ -36,10 +36,12 @@ module "domain" {
   data_class  = "C2"
 
   tables = {
-    main = { data_class = "C2" }
+    main = { data_class = "C2", stream = true }
   }
 
   functions = {
+    privacy     = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    relay       = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api         = { role = "api", description = "notifications-api: aparelhos e preferências", tables_write = ["main"] }
     dispatcher  = { role = "dispatcher", description = "Eventos → avisos por aparelho", timeout_seconds = 30, tables_read = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = jsonencode({ Version = "2012-10-17", Statement = [{ Sid = "Enqueue", Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.push.arn }] }) }
     push-sender = { role = "push-sender", description = "Envio dos avisos ao Expo Push", timeout_seconds = 20, tables_write = ["main"], environment = local.env, extra_policy_json = jsonencode({ Version = "2012-10-17", Statement = [{ Sid = "Consume", Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"], Resource = aws_sqs_queue.push.arn }] }) }
@@ -53,6 +55,11 @@ module "domain" {
   }
 
   subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
     dispatcher = {
       function    = "dispatcher"
       description = "Avisos de pedidos, vendas, chamados e repasses"

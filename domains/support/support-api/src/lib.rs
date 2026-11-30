@@ -41,6 +41,8 @@ use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod privacy;
+
 /// Chamados por página.
 const PAGE: usize = 20;
 
@@ -86,13 +88,17 @@ pub struct TicketRecord {
     /// Conversa da Caipora de onde veio.
     #[serde(default)]
     pub conversation_id: Option<String>,
+    /// Conta de quem pediu ajuda, quando tinha conta (para a exclusão de conta,
+    /// história 40). Nunca sai na API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 impl TicketRecord {
     fn public(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
-            for k in ["id", "storefront_id", "conversation_id"] {
+            for k in ["id", "storefront_id", "conversation_id", "account_id"] {
                 o.remove(k);
             }
         }
@@ -362,6 +368,13 @@ impl Support {
                 &index_doc(&ticket),
             )?),
         ];
+        if let Some(account) = &ticket.account_id {
+            ops.push(WriteOp::put(Item::new(
+                privacy::account_key(account),
+                format!("TKT#{}", ticket.id),
+                &json!({}),
+            )?));
+        }
         for m in messages {
             let mut m = m;
             if m.author == "customer" {
@@ -411,6 +424,12 @@ impl InternalHandler for Support {
                         &json!({ "count": index.iter().filter(|i| i.doc["status"] != "resolved").count() }),
                     )
                 }
+                // Exclusão de conta (história 40): ver o módulo privacy.
+                "closure_blockers" => reply(&self.closure_blockers(payload(body)?).await?),
+                "open_antifraud_ticket" => {
+                    reply(&self.open_antifraud_ticket(payload(body)?).await?)
+                }
+                "antifraud_queue" => reply(&self.antifraud_queue().await?),
                 _ => Err(unknown_op("support", op)),
             }
         })
@@ -475,6 +494,7 @@ impl Consumer for Handoffs {
                 unread: u32::try_from(details["messages"].as_array().map_or(0, Vec::len))
                     .unwrap_or(0),
                 conversation_id: Some(e.conversation_id),
+                account_id: details["account_id"].as_str().map(str::to_owned),
             };
             let messages: Vec<MessageRecord> =
                 serde_json::from_value(details["messages"].clone()).unwrap_or_default();

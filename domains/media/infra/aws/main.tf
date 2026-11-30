@@ -102,6 +102,7 @@ module "domain" {
   }
 
   functions = {
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "media-api: envio assinado e estado", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
     internal = { role = "internal", description = "Estado dos envios para catalog e sellers", tables_read = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
     pipeline = { role = "pipeline", description = "media-pipeline: verificação, reescrita sem EXIF, tamanhos, CDN", memory_mb = 1536, timeout_seconds = 60, tables_write = ["main"], environment = local.env, extra_policy_json = local.pipeline_policy, reserved_concurrency = 20 }
@@ -111,6 +112,14 @@ module "domain" {
   routes = {
     "POST /v1/media/me/uploads"            = { access = "user", function = "api" }
     "GET /v1/media/me/uploads/{upload_id}" = { access = "user", function = "api" }
+  }
+
+  subscriptions = {
+    privacy = {
+      function    = "privacy"
+      description = "Exclusão de conta (história 40)"
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+    }
   }
 
   internal_targets = local.internal_targets

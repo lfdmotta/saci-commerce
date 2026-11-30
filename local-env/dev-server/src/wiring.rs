@@ -15,6 +15,7 @@ use saci_commerce_kit::http::HttpService;
 use saci_commerce_kit::internal::LocalInternal;
 use saci_commerce_kit::jwt::Es256Key;
 use saci_commerce_kit::objects::{DevUploadSigner, DevUrlSigner, MemoryObjects};
+use saci_commerce_kit::privacy::PrivacyConsumer;
 use saci_commerce_kit::store::{DocumentStore, EventSink, MemoryStore};
 use saci_commerce_sandbox::Sandbox;
 use saci_commerce_sandbox::identity::IdentityHttp;
@@ -303,6 +304,20 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         Arc::new(PaymentEvents(checkout.clone())),
         Arc::new(Handoffs(support.clone())),
         Arc::new(dispatcher),
+        // Exclusão de conta (história 40): cada domínio cumpre a sua parte.
+        Arc::new(saci_catalog_api::closure::StorefrontClosure(
+            catalog.clone(),
+        )),
+        Arc::new(PrivacyConsumer(sellers.clone())),
+        Arc::new(PrivacyConsumer(catalog.clone())),
+        Arc::new(PrivacyConsumer(orders.clone())),
+        Arc::new(PrivacyConsumer(support.clone())),
+        Arc::new(PrivacyConsumer(reviews.clone())),
+        Arc::new(PrivacyConsumer(customers.clone())),
+        Arc::new(PrivacyConsumer(notifications.clone())),
+        Arc::new(PrivacyConsumer(media.clone())),
+        Arc::new(PrivacyConsumer(shipping.clone())),
+        Arc::new(PrivacyConsumer(checkout.clone())),
     ];
     if let Some(bridge) = &payments_bridge {
         consumers.push(Arc::new(crate::payments_bridge::PaymentsEvents(

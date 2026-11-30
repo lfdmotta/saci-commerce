@@ -6,6 +6,7 @@
 //! | `payments` | Fila de `payments.*` | Pix pago ou vencido, cobrança falha |
 //! | `sweeper` | Agendamento (a cada 5 minutos) | compensa sagas paradas |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
+//! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //!
 //! Variáveis: `TABLE`, `AUTHZ_TABLE` e `TRUSTED_ISSUERS` (conta opcional),
 //! `GUEST_ISSUER`, `GUEST_AUDIENCE`, `GUEST_TTL_SECS`, e a chave do guest
@@ -80,6 +81,18 @@ async fn main() -> Result<(), Error> {
             .await
         }
         "relay" => run_relay(&config).await,
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&checkout.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(checkout),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
+            .await
+        }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),
     }
 }

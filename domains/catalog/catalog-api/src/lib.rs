@@ -15,6 +15,7 @@
 //! O crate não depende de nuvem: recebe as portas prontas ([`api::Catalog`]).
 
 pub mod api;
+pub mod closure;
 pub mod consumer;
 pub mod internal;
 pub mod model;

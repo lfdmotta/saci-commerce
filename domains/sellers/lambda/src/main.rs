@@ -6,6 +6,7 @@
 //! | `internal` | Invocação direta | perfil, endereço, resumo e equipe de uma vitrine |
 //! | `workspace` | Fila de eventos de catálogo, pedidos, chamados e contas | contagens do painel, convites pendentes |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
+//! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //! | `migrate` | Terraform | pares de letras e vitrines de lançamento |
 //!
 //! Variáveis: `TABLE`, `AUTHZ_TABLE` (tabela `authz` da plataforma), `CDN_BASE_URL`,
@@ -60,6 +61,18 @@ async fn main() -> Result<(), Error> {
                     Ok(json!({ "applied": applied }))
                 }
             })
+            .await
+        }
+        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        "privacy" => {
+            let store = std::sync::Arc::clone(&sellers.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![std::sync::Arc::new(
+                    saci_commerce_kit::privacy::PrivacyConsumer(sellers),
+                )],
+                std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
+            )
             .await
         }
         other => Err(format!("SACI_FUNCTION desconhecida: {other}").into()),

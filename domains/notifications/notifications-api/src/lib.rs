@@ -215,3 +215,104 @@ impl Notifications {
             .await?)
     }
 }
+
+/// Exclusão de conta (história 40): na confirmação, o marketing para (as
+/// preferências guardam o que era); na reativação, volta; na execução, saem os
+/// aparelhos, os tokens de push e as preferências.
+mod privacy {
+    use saci_commerce_kit::privacy::{Counts, PrivacyParticipant, PrivacySubject};
+    use saci_commerce_kit::store::{DocumentStore, Item, StoreExt, WriteOp};
+    use saci_commerce_kit::{BoxFut, Problem};
+
+    use super::{Device, Notifications, Preferences, pk};
+
+    impl Notifications {
+        async fn set_marketing(&self, account: &str, on: bool) -> Result<(), Problem> {
+            let current = self
+                .store
+                .load::<Preferences>(&pk(account), "PREFS")
+                .await?;
+            let (mut prefs, version) =
+                current.map_or_else(|| (Preferences::default(), None), |(p, v)| (p, Some(v)));
+            prefs.marketing = on;
+            let item = Item::new(pk(account), "PREFS", &prefs)?;
+            let op = match version {
+                Some(v) => WriteOp::replace(item, v),
+                None => WriteOp::put(item),
+            };
+            self.store.write(vec![op]).await?;
+            Ok(())
+        }
+    }
+
+    impl PrivacyParticipant for Notifications {
+        fn domain(&self) -> &'static str {
+            "notifications"
+        }
+
+        fn store(&self) -> &dyn DocumentStore {
+            self.store.as_ref()
+        }
+
+        fn suspend<'a>(&'a self, s: &'a PrivacySubject) -> BoxFut<'a, Result<(), Problem>> {
+            Box::pin(async move {
+                let had = self
+                    .store
+                    .load::<Preferences>(&pk(&s.account_id), "PREFS")
+                    .await?
+                    .is_some_and(|(p, _)| p.marketing);
+                if had {
+                    self.store
+                        .write(vec![WriteOp::put(Item::new(
+                            pk(&s.account_id),
+                            "PAUSED_MARKETING",
+                            &serde_json::json!({ "request_id": s.request_id }),
+                        )?)])
+                        .await?;
+                }
+                self.set_marketing(&s.account_id, false).await
+            })
+        }
+
+        fn restore<'a>(&'a self, s: &'a PrivacySubject) -> BoxFut<'a, Result<(), Problem>> {
+            Box::pin(async move {
+                if self
+                    .store
+                    .get(&pk(&s.account_id), "PAUSED_MARKETING")
+                    .await?
+                    .is_some()
+                {
+                    self.set_marketing(&s.account_id, true).await?;
+                    self.store
+                        .write(vec![WriteOp::delete(pk(&s.account_id), "PAUSED_MARKETING")])
+                        .await?;
+                }
+                Ok(())
+            })
+        }
+
+        fn execute<'a>(&'a self, s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
+            Box::pin(async move {
+                let mut counts = Counts::default();
+                for item in self
+                    .store
+                    .query_all(pk(&s.account_id), String::new())
+                    .await?
+                {
+                    let mut ops = vec![WriteOp::delete(item.pk.clone(), item.sk.clone())];
+                    if item.sk.starts_with("DEV#")
+                        && let Ok(device) = item.parse::<Device>()
+                    {
+                        ops.push(WriteOp::delete(
+                            format!("TOKEN#{}", self.digest(&device.push_token)),
+                            "META",
+                        ));
+                    }
+                    self.store.write(ops).await?;
+                    counts.erased += 1;
+                }
+                Ok(counts)
+            })
+        }
+    }
+}
