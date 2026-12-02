@@ -137,3 +137,18 @@ O `catalog` também consome `sellers.storefront.{closing,reopened,closed}.v1` (f
 | `customers` | Perfil e favoritos apagados |
 | `notifications` | Aparelhos, tokens de push e preferências apagados |
 | `media`, `shipping`, `checkout` | Só confirmam: não têm índice por conta (pendência P20 para os envios da vitrine) |
+
+## Exportação de dados (história 41)
+
+| Domínio | Seção | O que escreve no preparo |
+| --- | --- | --- |
+| `orders` | `consumidor/pedidos` | `pedidos` (o pedido e as vendas como guardados), `notas_fiscais` (hoje `partial`, sem emissor), `address_refs` |
+| `orders` | `lojista/financeiro` | `vendas`, pela lista `SELLER_SALE_FIELDS` (nada de quem comprou) |
+| `reviews` | `consumidor/avaliacoes` | `avaliacoes`, com fotos e vídeos como arquivos |
+| `support` | `consumidor/atendimento` | `chamados`, com o resumo da Caipora e as mensagens |
+| `customers` | `consumidor/dados-pessoais` | `perfil` (a partição `ACC#<conta>` inteira) |
+| `notifications` | `consumidor/dados-pessoais` | `avisos` (preferências e aparelhos, sem o token de push) |
+| `sellers` | `lojista/vitrine` | `vitrine`, `equipe` (reduzida), `conferencias` (tipo e data), `address_refs` (o ateliê) |
+| `catalog` | `lojista/anuncios` | `anuncios` (todas as situações), `perfil_do_diretorio` |
+
+Cada domínio consome `identity.privacy.export.v1` na função `privacy` e responde `<domínio>.privacy.exported.v1` (só contagens). Decisões no [ADR 0009](adr/0009-exportacao-de-dados.md).
