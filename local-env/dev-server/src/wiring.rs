@@ -319,6 +319,49 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         Arc::new(PrivacyConsumer(shipping.clone())),
         Arc::new(PrivacyConsumer(checkout.clone())),
     ];
+    // Exportação de dados (história 41): o preparo na pasta compartilhada com o
+    // servidor do identity (SACI_DEV_EXPORTS_DIR), as fotos lidas do CDN local.
+    let exports_dir = std::env::var("SACI_DEV_EXPORTS_DIR")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .map_or_else(
+            || std::env::temp_dir().join("saci-dev-exports"),
+            std::path::PathBuf::from,
+        );
+    let export_target = saci_commerce_kit::export::ExportTarget {
+        sink: Arc::new(saci_commerce_kit::export::DevExportSink {
+            dir: saci_export::DirSink::new(&exports_dir, exports_dir.join("_origem")),
+            objects: cdn.clone(),
+        }),
+        resolvers: vec![saci_export::FileResolver::url(
+            &format!("{public_url}/dev/cdn/"),
+            "cdn",
+            "",
+        )],
+        clock: Arc::clone(&clock),
+    };
+    macro_rules! exporter {
+        ($e:expr) => {
+            Arc::new(saci_commerce_kit::export::ExportConsumer {
+                exporter: $e.clone(),
+                target: export_target.clone(),
+            }) as Arc<dyn Consumer>
+        };
+    }
+    if let Some(bridge) = &identity_bridge {
+        consumers.push(Arc::new(crate::identity_bridge::ExportedForward(
+            bridge.clone(),
+        )));
+    }
+    consumers.extend([
+        exporter!(orders),
+        exporter!(reviews),
+        exporter!(support),
+        exporter!(customers),
+        exporter!(notifications),
+        exporter!(sellers),
+        exporter!(catalog),
+    ]);
     if let Some(bridge) = &payments_bridge {
         consumers.push(Arc::new(crate::payments_bridge::PaymentsEvents(
             bridge.clone(),
