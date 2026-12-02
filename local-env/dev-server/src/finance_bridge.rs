@@ -41,6 +41,8 @@ impl Consumer for FinanceEvents {
             "orders.sale.delivered.v1",
             "orders.return.opened.v1",
             "shipping.label.purchased.v1",
+            // Exportação de dados (história 41).
+            "identity.privacy.export.v1",
         ]
     }
 

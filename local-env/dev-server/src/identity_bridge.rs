@@ -280,3 +280,48 @@ impl HttpService for Bridge {
         })
     }
 }
+
+/// Exportação de dados (história 41): os `<domínio>.privacy.exported.v1` do
+/// commerce vão ao `saci-identity-dev` (`POST /dev/events`), como iriam pelo
+/// barramento até a fila `steps` do privacy.
+#[derive(Debug, Clone)]
+pub(crate) struct ExportedForward(pub(crate) Bridge);
+
+const EXPORTED: &[&str] = &[
+    "orders.privacy.exported.v1",
+    "reviews.privacy.exported.v1",
+    "support.privacy.exported.v1",
+    "customers.privacy.exported.v1",
+    "notifications.privacy.exported.v1",
+    "sellers.privacy.exported.v1",
+    "catalog.privacy.exported.v1",
+    "payments.privacy.exported.v1",
+    "finance.privacy.exported.v1",
+];
+
+impl saci_commerce_kit::events::Consumer for ExportedForward {
+    fn name(&self) -> &'static str {
+        "identity-exported-forward"
+    }
+
+    fn accepts(&self) -> &'static [&'static str] {
+        EXPORTED
+    }
+
+    fn handle<'a>(
+        &'a self,
+        ev: &'a saci_commerce_kit::events::Event,
+    ) -> BoxFut<'a, Result<(), saci_commerce_kit::events::ConsumeError>> {
+        Box::pin(async move {
+            let body = serde_json::to_vec(ev)
+                .map_err(|e| saci_commerce_kit::events::ConsumeError::Malformed(e.to_string()))?;
+            match self.0.post_json("/dev/events", &body).await {
+                Ok(s) if s < 300 => Ok(()),
+                Ok(s) => Err(saci_commerce_kit::events::ConsumeError::Retry(format!(
+                    "identity respondeu {s}"
+                ))),
+                Err(e) => Err(saci_commerce_kit::events::ConsumeError::Retry(e)),
+            }
+        })
+    }
+}

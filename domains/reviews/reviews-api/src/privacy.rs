@@ -21,7 +21,8 @@ use crate::{ReviewRecord, Reviews};
 /// O autor depois da exclusão da conta.
 pub const ANONYMOUS: &str = "Um usuário";
 
-pub(crate) fn account_key(account: &str) -> String {
+/// O índice das avaliações da conta.
+pub fn account_key(account: &str) -> String {
     format!("ACC#{account}")
 }
 

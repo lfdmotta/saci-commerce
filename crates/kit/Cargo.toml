@@ -28,12 +28,14 @@ aws = [
   "saci-events/eventbridge",
   "dep:saci-outbox",
   "dep:saci-telemetry",
+  "saci-export/aws",
 ]
 
 [dependencies]
 aws-lc-rs.workspace = true
 base64.workspace = true
 hex.workspace = true
+saci-export.workspace = true
 http.workspace = true
 saci-authz.workspace = true
 saci-events.workspace = true

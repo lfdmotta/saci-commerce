@@ -167,7 +167,8 @@ async fn execution_keeps_the_order_and_drops_the_index_and_the_name() -> Result<
         o.store
             .query_all(keys::account(BUYER), String::new())
             .await
-            .map_err(|e| e.to_string())?, [] as [saci_commerce_kit::store::Item; 0]
+            .map_err(|e| e.to_string())?,
+        [] as [saci_commerce_kit::store::Item; 0]
     );
     assert!(
         o.store
@@ -199,4 +200,210 @@ async fn execution_keeps_the_order_and_drops_the_index_and_the_name() -> Result<
         .map_err(|p| p.code)?;
     assert_eq!(vault.0.lock().map_or(0, |c| c.len()), 1);
     Ok(())
+}
+
+// --- Exportação de dados (história 41) ---------------------------------------------------
+
+mod export {
+    use std::sync::Arc;
+
+    use saci_commerce_kit::clock::FixedClock;
+    use saci_commerce_kit::export::{ExportConsumer, ExportSubject, ExportTarget};
+    use saci_commerce_kit::store::{Item, StoreExt, WriteOp};
+    use saci_export::{MemorySink, Section, SectionStatus, snapshot_keys};
+    use serde_json::{Value, json};
+
+    use super::{BUYER, STF, orders};
+    use crate::export::{SELLER_SALE_FIELDS, seller_sale};
+    use crate::model::keys;
+
+    fn consumer(
+        o: crate::api::Orders,
+        sink: Arc<MemorySink>,
+    ) -> ExportConsumer<crate::api::Orders> {
+        ExportConsumer {
+            exporter: o,
+            target: ExportTarget {
+                sink,
+                resolvers: Vec::new(),
+                clock: Arc::new(FixedClock::at(1_800_000_000)),
+            },
+        }
+    }
+
+    fn subject(sections: Vec<Section>, owner: bool) -> ExportSubject {
+        ExportSubject {
+            request_id: "prv_1".into(),
+            account_id: BUYER.into(),
+            roles: if owner {
+                vec!["buyer".into(), "owner".into()]
+            } else {
+                vec!["buyer".into()]
+            },
+            storefront_ids: if owner { vec![STF.into()] } else { Vec::new() },
+            sections,
+        }
+    }
+
+    /// Uma venda com tudo o que identifica quem comprou.
+    async fn identifying_sale(o: &crate::api::Orders) -> Result<(), String> {
+        let (mut sale, v) = o
+            .store
+            .load::<Value>(&keys::sale("sal_0"), keys::META)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("sem venda")?;
+        sale["items"] = json!([{ "listing_id": "lst_1", "title": "Vaso", "quantity": 1, "unit_price": { "amount": 8900, "currency": "BRL" }, "customization": { "text": "Para a Ana Paula" } }]);
+        sale["shipping"]["tracking_code"] = json!("BR123456789");
+        sale["return"] = json!({ "reason": "Chegou trincado, diz a Marina", "opened_at": "2026-11-14T13:00:00Z" });
+        sale["ticket_protocol"] = json!("2026110300118");
+        sale["address_fixture"] = json!({ "street": "Rua A" });
+        sale["campo_novo"] = json!("um dado novo de quem comprou");
+        o.store
+            .write(vec![WriteOp::replace(
+                Item::new(keys::sale("sal_0"), keys::META, &sale).map_err(|e| e.to_string())?,
+                v,
+            )])
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    #[tokio::test]
+    async fn purchases_go_with_sales_refs_and_no_invoices() -> Result<(), String> {
+        let (o, _) = orders(&[("ord_c", "paid", "delivered", true)]).await?;
+        let sink = Arc::new(MemorySink::new());
+        let counts = consumer(o, sink.clone())
+            .on(&subject(vec![Section::BuyerOrders], false))
+            .await
+            .map_err(|p| p.code)?;
+        assert_eq!(counts.len(), 1);
+        assert_eq!(
+            counts[0].status,
+            SectionStatus::Partial,
+            "sem notas fiscais"
+        );
+        assert!(
+            counts[0]
+                .note
+                .as_deref()
+                .is_some_and(|n| n.contains("notas fiscais"))
+        );
+        let envs = sink.envelopes();
+        let pedidos = envs
+            .iter()
+            .find(|e| e.kind == "pedidos")
+            .ok_or("sem pedidos")?;
+        assert_eq!(pedidos.items[0].data["sales"][0]["id"], "sal_0");
+        let refs = envs
+            .iter()
+            .find(|e| e.kind == "address_refs")
+            .ok_or("sem refs")?;
+        assert_eq!(refs.items[0].data["address_ref"], "addr_ord_c");
+        Ok(())
+    }
+
+    /// CA 09 (R3): nada de quem comprou na venda do lojista, nem um campo novo.
+    #[tokio::test]
+    async fn the_seller_never_sees_the_buyer() -> Result<(), String> {
+        let (o, _) = orders(&[("ord_c", "paid", "delivered", true)]).await?;
+        identifying_sale(&o).await?;
+        let sink = Arc::new(MemorySink::new());
+        consumer(o, sink.clone())
+            .on(&subject(vec![Section::SellerFinance], true))
+            .await
+            .map_err(|p| p.code)?;
+        let envs = sink.envelopes();
+        let vendas = envs
+            .iter()
+            .find(|e| e.kind == "vendas")
+            .ok_or("sem vendas")?;
+        let sale = &vendas.items[0].data;
+        let text = sale.to_string();
+        for forbidden in [
+            "Marina",
+            "Fortaleza",
+            "addr_",
+            "BR123456789",
+            "Ana Paula",
+            "trincado",
+            "2026110300118",
+            "NF-1",
+            "Rua A",
+            "campo_novo",
+        ] {
+            assert!(!text.contains(forbidden), "{forbidden} saiu: {text}");
+        }
+        assert_eq!(sale["items"][0]["customized"], true);
+        assert_eq!(sale["return"]["opened_at"], "2026-11-14T13:00:00Z");
+        assert!(
+            envs.iter().all(|e| e.kind != "address_refs"),
+            "nenhum endereço de quem comprou"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn not_an_owner_gets_no_sales() -> Result<(), String> {
+        let (o, _) = orders(&[("ord_c", "paid", "delivered", true)]).await?;
+        let sink = Arc::new(MemorySink::new());
+        let counts = consumer(o, sink.clone())
+            .on(&subject(vec![Section::SellerFinance], false))
+            .await
+            .map_err(|p| p.code)?;
+        assert_eq!(counts[0].status, SectionStatus::Unavailable);
+        assert_eq!(sink.envelopes(), [] as [saci_export::Envelope; 0]);
+        Ok(())
+    }
+
+    /// CA 07 e 09: o instantâneo da venda de lojista. Um campo novo na venda
+    /// fica de fora até a revisão de privacidade pô-lo na lista.
+    #[test]
+    fn seller_sale_snapshot() {
+        let stored = json!({
+            "id": "sal_1", "order_id": "ord_1", "number": "1", "storefront_id": "stf", "storefront_name": "X",
+            "status": "delivered", "placed_at": "t", "updated_at": "t", "account_id": "acc",
+            "buyer": { "first_name": "M" }, "address_ref": "a", "address_fixture": {},
+            "items": [{ "listing_id": "l", "title": "t", "photo_url": "u", "quantity": 1, "unit_price": 1, "customization": { "text": "x" } }],
+            "deadline": { "ship_by": "t", "production_days": 0, "source": "listing" },
+            "shipping": { "service": "s", "price": 1, "days": 1, "label_available": true, "tracking_code": "c", "shipped_at": "t", "delivered_at": "t", "estimated_delivery": "t" },
+            "invoice": { "number": "1" }, "return": { "reason": "r", "opened_at": "t" }, "ticket_protocol": "p",
+            "history": [{ "status": "s", "at": "t" }],
+        });
+        let exported = snapshot_keys(&seller_sale(&stored));
+        let expected: Vec<String> = [
+            "deadline.production_days",
+            "deadline.ship_by",
+            "history[].at",
+            "history[].status",
+            "id",
+            "items[].customized",
+            "items[].listing_id",
+            "items[].photo_url",
+            "items[].quantity",
+            "items[].title",
+            "items[].unit_price",
+            "number",
+            "order_id",
+            "placed_at",
+            "return.opened_at",
+            "shipping.days",
+            "shipping.delivered_at",
+            "shipping.estimated_delivery",
+            "shipping.label_available",
+            "shipping.price",
+            "shipping.service",
+            "shipping.shipped_at",
+            "status",
+            "storefront_id",
+            "storefront_name",
+            "updated_at",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            exported, expected,
+            "a venda de lojista mudou: revise (decisão R3) e atualize SELLER_SALE_FIELDS e este instantâneo"
+        );
+        assert!(SELLER_SALE_FIELDS.len() >= 20);
+    }
 }

@@ -16,6 +16,7 @@
 pub mod authz;
 pub mod cloudfront;
 pub mod dynamodb;
+pub mod export;
 pub mod invoke;
 pub mod kms;
 pub mod lambda;

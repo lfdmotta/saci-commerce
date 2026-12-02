@@ -21,6 +21,7 @@ saci-catalog-api.workspace = true
 saci-carrier-webhooks.workspace = true
 saci-checkout-saga.workspace = true
 saci-commerce-kit.workspace = true
+saci-export.workspace = true
 saci-commerce-sandbox.workspace = true
 saci-customers-api.workspace = true
 saci-ids.workspace = true

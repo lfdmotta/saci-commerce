@@ -150,3 +150,20 @@ variable "alarm_topic_arn" {
   type        = string
   default     = null
 }
+
+variable "privacy_exports" {
+  description = <<-EOT
+    Exportação de dados (história 41): o bucket e a chave da conta Identity (SSM
+    `/saci/<env>/privacy/exports/{bucket,kms-key}` de lá) e os buckets de onde a função
+    `privacy` copia arquivos (o CDN, `media/*`; `files.`). A função `privacy` ganha o
+    ambiente e as permissões de escrever só em `staging/*/<domínio>/*`. Nulo: sem exportação.
+  EOT
+  type = object({
+    bucket       = string
+    kms_key_arn  = string
+    cdn_bucket   = optional(string)
+    cdn_base_url = optional(string, "https://cdn.saci.art.br")
+    files_bucket = optional(string)
+  })
+  default = null
+}

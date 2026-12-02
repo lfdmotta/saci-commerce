@@ -46,14 +46,16 @@ module "domain" {
   environment = var.environment
   region      = var.region
   domain      = "sellers"
-  data_class  = "C2"
+  # Exportação de dados (história 41): o preparo no bucket da conta Identity.
+  privacy_exports = var.privacy_exports
+  data_class      = "C2"
 
   tables = {
     main = { data_class = "C2", stream = true }
   }
 
   functions = {
-    privacy   = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
+    privacy   = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
     api       = { role = "api", description = "sellers-api: vitrines, abertura, painel e equipe", tables_write = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = local.grants_policy }
     internal  = { role = "internal", description = "Perfil, endereço e equipe das vitrines para outros domínios", tables_read = ["main"], invoke_internal = true, environment = local.env, invoke_principals = var.identity_privacy_callers }
     workspace = { role = "workspace", description = "Contagens do painel e convites pendentes", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true, environment = local.env }
@@ -84,7 +86,7 @@ module "domain" {
     privacy = {
       function    = "privacy"
       description = "Exclusão de conta (história 40)"
-      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1", "identity.privacy.export.v1"]
     }
     workspace = {
       function    = "workspace"

@@ -35,7 +35,8 @@ impl Consumer for PaymentsEvents {
     }
 
     fn accepts(&self) -> &'static [&'static str] {
-        &["checkout.order.abandoned.v1"]
+        // identity.privacy.export.v1: exportação de dados (história 41).
+        &["checkout.order.abandoned.v1", "identity.privacy.export.v1"]
     }
 
     fn handle<'a>(&'a self, event: &'a Event) -> BoxFut<'a, Result<(), ConsumeError>> {

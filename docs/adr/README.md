@@ -10,5 +10,6 @@
 | [0006](0006-dynamodb-com-porta-de-documentos.md) | DynamoDB com uma porta de documentos em todos os serviços |
 | [0007](0007-saga-em-rust.md) | Saga do checkout em Rust, com compensação e varredura |
 | [0008](0008-sandbox-dos-dominios-externos.md) | Sandbox dos domínios de outros repositórios |
+| [0009](0009-exportacao-de-dados.md) | Exportação de dados pelo documento guardado, com a venda de lojista por lista |
 
 Modelo: [0000-modelo.md](0000-modelo.md).
