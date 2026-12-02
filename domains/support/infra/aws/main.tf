@@ -11,14 +11,16 @@ module "domain" {
   environment = var.environment
   region      = var.region
   domain      = "support"
-  data_class  = "C2"
+  # Exportação de dados (história 41): o preparo no bucket da conta Identity.
+  privacy_exports = var.privacy_exports
+  data_class      = "C2"
 
   tables = {
     main = { data_class = "C2", stream = true }
   }
 
   functions = {
-    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "support-api: chamados", tables_write = ["main"], invoke_internal = true }
     internal = { role = "internal", description = "Chamados abertos para o painel", tables_read = ["main"], invoke_principals = var.identity_privacy_callers }
     handoffs = { role = "handoffs", description = "Abre o chamado no repasse da Caipora", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
@@ -37,7 +39,7 @@ module "domain" {
     privacy = {
       function    = "privacy"
       description = "Exclusão de conta (história 40)"
-      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1", "identity.privacy.export.v1"]
     }
     handoffs = { function = "handoffs", description = "Repasse da Caipora", event_types = ["assistant.handoff.requested.v1"] }
   }

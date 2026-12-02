@@ -77,3 +77,15 @@ variable "alarm_topic_arn" {
   type        = string
   default     = null
 }
+
+variable "privacy_exports" {
+  description = "Exportação de dados (história 41): `{ bucket, kms_key_arn, cdn_bucket, files_bucket }` do bucket da conta Identity. Nulo: sem exportação."
+  type = object({
+    bucket       = string
+    kms_key_arn  = string
+    cdn_bucket   = optional(string)
+    cdn_base_url = optional(string, "https://cdn.saci.art.br")
+    files_bucket = optional(string)
+  })
+  default = null
+}

@@ -33,14 +33,16 @@ module "domain" {
   environment = var.environment
   region      = var.region
   domain      = "notifications"
-  data_class  = "C2"
+  # Exportação de dados (história 41): o preparo no bucket da conta Identity.
+  privacy_exports = var.privacy_exports
+  data_class      = "C2"
 
   tables = {
     main = { data_class = "C2", stream = true }
   }
 
   functions = {
-    privacy     = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    privacy     = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     relay       = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api         = { role = "api", description = "notifications-api: aparelhos e preferências", tables_write = ["main"] }
     dispatcher  = { role = "dispatcher", description = "Eventos → avisos por aparelho", timeout_seconds = 30, tables_read = ["main"], invoke_internal = true, environment = local.env, extra_policy_json = jsonencode({ Version = "2012-10-17", Statement = [{ Sid = "Enqueue", Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.push.arn }] }) }
@@ -58,7 +60,7 @@ module "domain" {
     privacy = {
       function    = "privacy"
       description = "Exclusão de conta (história 40)"
-      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1", "identity.privacy.export.v1"]
     }
     dispatcher = {
       function    = "dispatcher"

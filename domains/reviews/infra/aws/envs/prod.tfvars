@@ -12,3 +12,7 @@ external_functions = {
   finance   = "saci-prod-finance-internal"
   assistant = "saci-prod-assistant-internal"
 }
+
+# Exportação de dados (história 41): o bucket e a chave da conta Identity
+# (SSM /saci/prod/privacy/exports/{bucket,kms-key} de lá) e o CDN de onde as fotos são copiadas.
+# privacy_exports = { bucket = "saci-prod-privacy-exports-<IDENTITY_ACCOUNT_ID>", kms_key_arn = "<ARN>", cdn_bucket = "<SSM /saci/prod/edge/bucket/cdn>" }

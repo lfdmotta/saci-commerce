@@ -195,7 +195,44 @@ data "aws_iam_policy_document" "function" {
     }
   }
 
+  # Exportação de dados (história 41): a função `privacy` escreve só o próprio
+  # prefixo do preparo, cifrando com a chave do bucket, e lê as mídias que copia.
+  dynamic "statement" {
+    for_each = var.privacy_exports != null && each.value.role == "privacy" ? [1] : []
+    content {
+      sid       = "WriteExportStaging"
+      actions   = ["s3:PutObject"]
+      resources = ["arn:aws:s3:::${var.privacy_exports.bucket}/staging/*/${var.domain}/*"]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.privacy_exports != null && each.value.role == "privacy" ? [1] : []
+    content {
+      sid       = "EncryptExportStaging"
+      actions   = ["kms:GenerateDataKey", "kms:Encrypt"]
+      resources = [var.privacy_exports.kms_key_arn]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.privacy_exports != null && each.value.role == "privacy" ? compact([var.privacy_exports.cdn_bucket, var.privacy_exports.files_bucket]) : []
+    content {
+      sid       = "ReadExportSource${replace(title(replace(statement.value, "-", " ")), " ", "")}"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${statement.value}/*"]
+    }
+  }
+
   source_policy_documents = each.value.extra_policy_json == null ? [] : [each.value.extra_policy_json]
+}
+
+locals {
+  export_env = var.privacy_exports == null ? {} : {
+    EXPORTS_BUCKET  = var.privacy_exports.bucket
+    EXPORTS_KMS_KEY = var.privacy_exports.kms_key_arn
+    CDN_BUCKET      = coalesce(var.privacy_exports.cdn_bucket, "")
+    CDN_BASE_URL    = var.privacy_exports.cdn_base_url
+    FILES_BUCKET    = coalesce(var.privacy_exports.files_bucket, "")
+  }
 }
 
 locals {
@@ -213,7 +250,7 @@ module "function" {
   memory_mb       = each.value.memory_mb
   timeout_seconds = each.value.timeout_seconds
 
-  environment = merge(local.common_env, { SACI_FUNCTION = each.value.role }, each.value.environment)
+  environment = merge(local.common_env, { SACI_FUNCTION = each.value.role }, each.value.role == "privacy" ? local.export_env : {}, each.value.environment)
 
   policy_json                 = data.aws_iam_policy_document.function[each.key].json
   permissions_boundary_arn    = var.permissions_boundary_arn

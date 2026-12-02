@@ -12,14 +12,16 @@ module "domain" {
   environment = var.environment
   region      = var.region
   domain      = "reviews"
-  data_class  = "C2"
+  # Exportação de dados (história 41): o preparo no bucket da conta Identity.
+  privacy_exports = var.privacy_exports
+  data_class      = "C2"
 
   tables = {
     main = { data_class = "C2", stream = true }
   }
 
   functions = {
-    privacy = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
+    privacy = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     relay   = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api     = { role = "api", description = "reviews-api: avaliações e resumo", tables_write = ["main"], invoke_internal = true }
     migrate = { role = "migrate", description = "Avaliações de exemplo (fora de produção)", timeout_seconds = 300, tables_write = ["main"] }
@@ -34,7 +36,7 @@ module "domain" {
     privacy = {
       function    = "privacy"
       description = "Exclusão de conta (história 40)"
-      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
+      event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1", "identity.privacy.export.v1"]
     }
   }
 
