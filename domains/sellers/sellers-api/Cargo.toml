@@ -13,6 +13,7 @@ aws = ["saci-commerce-kit/aws"]
 
 [dependencies]
 saci-commerce-kit.workspace = true
+saci-export.workspace = true
 saci-ids.workspace = true
 saci-mask.workspace = true
 serde.workspace = true

@@ -22,6 +22,8 @@
 //! | `ACC#<conta>` | `FAV#<anúncio>` | favorito, com a data |
 //! | `NEWS#<digital do e-mail>` | `META` | inscrição nas novidades (dois passos) |
 
+pub mod export;
+
 use std::sync::Arc;
 
 use saci_commerce_kit::auth;

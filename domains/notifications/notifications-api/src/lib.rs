@@ -20,6 +20,8 @@
 //! | `ACC#<conta>` | `PREFS` | [`Preferences`] |
 //! | `TOKEN#<digital do token>` | `META` | dono do token (um aparelho, uma conta) |
 
+pub mod export;
+
 use std::sync::Arc;
 
 use saci_commerce_kit::auth;

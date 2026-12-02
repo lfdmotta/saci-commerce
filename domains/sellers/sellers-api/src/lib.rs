@@ -13,6 +13,7 @@
 //! Publica `sellers.storefront.{opened,updated}.v1` e `sellers.team.member_changed.v1`.
 
 pub mod api;
+pub mod export;
 pub mod internal;
 pub mod model;
 pub mod privacy;

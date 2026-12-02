@@ -53,14 +53,19 @@ async fn main() -> Result<(), Error> {
             })
             .await
         }
-        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        // Exclusão de conta (história 40) e exportação de dados (história 41):
+        // identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1 / .exported.v1.
         "privacy" => {
             let store = std::sync::Arc::clone(&support.store);
             saci_commerce_kit::aws::lambda::run_consumer(
                 store,
-                vec![std::sync::Arc::new(
-                    saci_commerce_kit::privacy::PrivacyConsumer(support),
-                )],
+                vec![
+                    std::sync::Arc::new(saci_commerce_kit::export::ExportConsumer {
+                        exporter: support.clone(),
+                        target: saci_commerce_kit::aws::export::export_target(&config),
+                    }),
+                    std::sync::Arc::new(saci_commerce_kit::privacy::PrivacyConsumer(support)),
+                ],
                 std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
             )
             .await

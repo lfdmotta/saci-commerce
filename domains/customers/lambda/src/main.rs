@@ -40,14 +40,19 @@ async fn main() -> Result<(), Error> {
         "profiles" => run_consumer(store, vec![Arc::new(ProfileCreator(customers))], clock).await,
         // Outbox (o privacy.fulfilled.v1, história 40) para o barramento.
         "relay" => saci_commerce_kit::aws::lambda::run_relay(&config).await,
-        // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.
+        // Exclusão de conta (história 40) e exportação de dados (história 41):
+        // identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1 / .exported.v1.
         "privacy" => {
             let store = std::sync::Arc::clone(&customers.store);
             saci_commerce_kit::aws::lambda::run_consumer(
                 store,
-                vec![std::sync::Arc::new(
-                    saci_commerce_kit::privacy::PrivacyConsumer(customers),
-                )],
+                vec![
+                    std::sync::Arc::new(saci_commerce_kit::export::ExportConsumer {
+                        exporter: customers.clone(),
+                        target: saci_commerce_kit::aws::export::export_target(&config),
+                    }),
+                    std::sync::Arc::new(saci_commerce_kit::privacy::PrivacyConsumer(customers)),
+                ],
                 std::sync::Arc::new(saci_commerce_kit::clock::SystemClock),
             )
             .await

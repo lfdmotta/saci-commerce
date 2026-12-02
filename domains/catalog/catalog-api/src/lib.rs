@@ -17,6 +17,7 @@
 pub mod api;
 pub mod closure;
 pub mod consumer;
+pub mod export;
 pub mod internal;
 pub mod model;
 pub mod seed;
