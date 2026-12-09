@@ -107,6 +107,11 @@ impl Bridge {
         }))
     }
 
+    /// `host:porta` do outro servidor.
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
     /// `POST` de um JSON (eventos para o outro servidor).
     pub(crate) async fn post_json(&self, target: &str, body: &[u8]) -> Result<u16, String> {
         let headers = [("content-type".to_owned(), "application/json".to_owned())];

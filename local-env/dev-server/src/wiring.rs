@@ -94,6 +94,8 @@ pub(crate) struct App {
     pub identity_events: bool,
     /// `/v1/finance`: o `saci-finance-dev` (ponte, `SACI_DEV_FINANCE_URL`); sem ela, nada.
     pub finance: Option<Arc<dyn HttpService>>,
+    /// A Caipora de verdade (`SACI_DEV_ASSISTANT_URL`): `/v1/assistant` em fluxo.
+    pub assistant: Option<crate::assistant_bridge::AssistantBridge>,
     /// Chamadas internas em processo (o finance chama `orders` por `/internal/orders`).
     pub internal: Arc<LocalInternal>,
     /// Esteira de imagens.
@@ -176,6 +178,11 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     let finance_bridge = crate::finance_bridge::from_env()?;
     if let Some(bridge) = &finance_bridge {
         bridge.register_targets(&local, &["finance"]);
+    }
+    // Com SACI_DEV_ASSISTANT_URL, o alvo interno assistant é o saci-assistant de verdade.
+    let assistant_bridge = crate::assistant_bridge::from_env()?;
+    if let Some(a) = &assistant_bridge {
+        a.bridge.register_targets(&local, &["assistant"]);
     }
     let session_public_key = match &identity_bridge {
         Some(bridge) => bridge.session_public_key()?,
@@ -379,6 +386,11 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
             bridge.clone(),
         )));
     }
+    if let Some(a) = &assistant_bridge {
+        consumers.push(Arc::new(crate::assistant_bridge::AssistantEvents(
+            a.bridge.clone(),
+        )));
+    }
     let worker = Worker {
         rx: Mutex::new(Some(rx)),
         consumers,
@@ -412,6 +424,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         },
         payments_bridge,
         finance: finance_bridge.map(|b| Arc::new(b) as Arc<dyn HttpService>),
+        assistant: assistant_bridge,
         internal: Arc::clone(&local),
         pipeline,
         quarantine,
