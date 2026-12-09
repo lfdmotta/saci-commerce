@@ -6,7 +6,7 @@
 //! | `reserve` | `checkout` | Prende o estoque do pedido, com escrita condicional (peça única não sai duas vezes) |
 //! | `commit` | `checkout` | Confirma a reserva (o estoque já foi descontado) |
 //! | `release` | `checkout` | Devolve o estoque de um pedido não pago |
-//! | `public_listings` | `customers` (favoritos) | Anúncios públicos por id |
+//! | `public_listings` | `customers` (favoritos), `assistant` (Caipora) | Anúncios públicos por id, sem patrocínio (D8 da história 07) |
 //! | `active_listings` | `sellers` (painel) | Quantas peças publicadas a vitrine tem |
 //!
 //! Reservar, confirmar e soltar são idempotentes por pedido: repetir não
@@ -327,10 +327,18 @@ impl Catalog {
                 }
                 let artisan = self.artisan(&r.storefront_id).await?;
                 if let Some(category) = categories.iter().find(|c| c.slug == r.category) {
-                    out.push(public_listing(&r, &artisan, category, now));
+                    let mut listing = public_listing(&r, &artisan, category, now);
+                    // Fora dos espaços da feira, sem patrocínio: a Caipora trata
+                    // todos os anúncios em pé de igualdade (D8 da história 07).
+                    listing.sponsored = None;
+                    out.push(listing);
                 }
             }
         }
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "internal_tests.rs"]
+mod tests;

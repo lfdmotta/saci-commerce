@@ -11,8 +11,13 @@
 //! adaptador desta leitura; os contratos e o indexador continuam (ADR 0005).
 
 pub mod indexer;
+pub mod internal;
 pub mod projection;
 pub mod search;
 
 pub use indexer::Indexer;
+pub use internal::SearchInternal;
 pub use search::Search;
+
+#[cfg(test)]
+mod internal_tests;

@@ -27,7 +27,7 @@ use saci_notifications_api::Notifications;
 use saci_notifications_dispatcher::{Dispatcher, InlineQueue, LogSender};
 use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
 use saci_reviews_api::Reviews;
-use saci_search_indexer::{Indexer, Search};
+use saci_search_indexer::{Indexer, Search, SearchInternal};
 use saci_sellers_api::{Sellers, WorkspaceProjector};
 use saci_shipping_api::carrier::{TableCarrier, TableDirectory};
 use saci_shipping_api::{LabelBuyer, Shipping};
@@ -194,12 +194,12 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         search: store(&bus),
         clock: Arc::clone(&clock),
     };
-    let search = Search::new(
+    let search = Arc::new(Search::new(
         Arc::clone(&indexer.search),
         Arc::clone(&clock),
         cursors.clone(),
         Duration::ZERO,
-    );
+    ));
     let sellers = Sellers {
         store: store(&bus),
         grants: grants.clone(),
@@ -286,7 +286,13 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     };
 
     local.register("catalog", Arc::new(catalog.clone()));
-    local.register("search", Arc::new(indexer.clone()));
+    local.register(
+        "search",
+        Arc::new(SearchInternal {
+            indexer: indexer.clone(),
+            search: Arc::clone(&search),
+        }),
+    );
     local.register("sellers", Arc::new(sellers.clone()));
     local.register("shipping", Arc::new(shipping.clone()));
     local.register("media", Arc::new(media.clone()));
@@ -382,7 +388,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
 
     let app = App {
         catalog: Arc::new(catalog.clone()),
-        search: Arc::new(search),
+        search,
         sellers: Arc::new(sellers.clone()),
         customers: Arc::new(customers),
         reviews: Arc::new(reviews.clone()),

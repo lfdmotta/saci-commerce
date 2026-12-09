@@ -56,8 +56,8 @@ fn aisle_note(region: &str) -> &'static str {
 
 /// A projeção em memória.
 #[derive(Debug, Default)]
-struct Snapshot {
-    docs: Vec<SearchDoc>,
+pub(crate) struct Snapshot {
+    pub(crate) docs: Vec<SearchDoc>,
     entries: Vec<DirectoryEntry>,
     categories: Vec<CategoryRecord>,
 }
@@ -116,6 +116,11 @@ impl Search {
             *guard = Some((Instant::now(), Arc::clone(&snap)));
         }
         Ok(snap)
+    }
+
+    /// A projeção em memória (para as operações internas).
+    pub(crate) async fn docs(&self) -> Result<Arc<Snapshot>, Problem> {
+        self.snapshot().await
     }
 
     async fn route(&self, req: &Request) -> HttpResult {
