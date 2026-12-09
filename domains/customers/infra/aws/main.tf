@@ -25,6 +25,8 @@ module "domain" {
     relay    = { role = "relay", description = "Outbox (o privacy.fulfilled.v1) para o barramento", tables_read = ["main"] }
     api      = { role = "api", description = "customers-api: perfil, endereço, favoritos, novidades", tables_write = ["main"], invoke_internal = true }
     profiles = { role = "profiles", description = "Perfil criado na conta verificada", tables_write = ["main"], invoke_internal = true }
+    # Favoritos e preferência de personalização para a Caipora (história 07).
+    internal = { role = "internal", description = "Favoritos e personalização para o assistant", tables_read = ["main"], invoke_principals = var.assistant_callers }
   }
 
   routes = {
