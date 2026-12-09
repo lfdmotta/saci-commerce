@@ -298,6 +298,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     local.register("media", Arc::new(media.clone()));
     local.register("orders", Arc::new(orders.clone()));
     local.register("support", Arc::new(support.clone()));
+    local.register("customers", Arc::new(customers.clone()));
 
     let mut consumers: Vec<Arc<dyn Consumer>> = vec![
         Arc::new(saci_catalog_api::consumer::ArtisanSync(catalog.clone())),
