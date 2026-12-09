@@ -42,7 +42,7 @@ Com o `saci-assistant-dev` no ar (`task dev` no `saci-assistant`, porta 8791; hi
 
 - `/v1/assistant/*` passa a ser repassado a ele **em fluxo**: cada evento do SSE chega à interface assim que sai de lá, sem esperar o fim da resposta. A conta conferida aqui vai em `x-saci-dev-account`; um `x-saci-dev-*` vindo do cliente é descartado.
 - O alvo interno `assistant` (`handoff_details`, o repasse para a vitrine) vai para `/internal/assistant` dele.
-- Ele chama aqui, só de `127.0.0.1`, `POST /internal/catalog` (`public_listings` e `search_internal`, este atendido pela busca), `POST /internal/orders` (`purchase_signals`) e `POST /internal/customers` (`favorite_ids`, `personalization`).
+- Ele chama aqui, só de `127.0.0.1`, `POST /internal/catalog` (`public_listings`, `listing_details` e `search_internal`, este atendido pela busca), `POST /internal/orders` (`purchase_signals`) e `POST /internal/customers` (`favorite_ids`, `personalization`).
 - Os eventos que ele assina (`catalog.listing.*`, `catalog.stock.changed.v1`, `checkout.order.confirmed.v1`, `identity.privacy.execute.v1`) são entregues em `POST /dev/events` de lá, e os `assistant.*` dele entram aqui pelo mesmo caminho.
 
 Na interface, tire `assistant` de `EXPO_PUBLIC_MOCKS` (ver `interface.env.example`). Para conferir a ponte sem o `saci-assistant` (servidor falso com SSE a 1 s por evento): `cargo build -p saci-commerce-dev && node local-env/scripts/assistant-bridge-check.mjs`. Detalhes em `saci-assistant/local-env/README.md` e `src/assistant_bridge.rs`.
