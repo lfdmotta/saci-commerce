@@ -13,6 +13,7 @@
 //! | `sale_summary` | `shipping` | Vitrine, situação e rastreio de uma venda |
 //! | `sale_for_label` | `shipping` | Remetente e destinatário da etiqueta (só em `awaiting_shipment`) |
 //! | `sale_parties` | `notifications` | Conta de quem comprou e vitrine |
+//! | `purchase_signals` | `assistant` (história 07) | Peças das compras confirmadas da conta: só id e data |
 
 use saci_commerce_kit::events::{ConsumeError, Consumer, Event, data};
 use saci_commerce_kit::internal::{self, InternalHandler, payload, reply, unknown_op};
@@ -308,10 +309,94 @@ impl Orders {
     }
 }
 
+/// Pedido de `purchase_signals`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PurchaseSignalsRequest {
+    /// Conta.
+    pub account_id: String,
+    /// Até 10.
+    pub limit: usize,
+}
+
+impl Orders {
+    /// As peças das compras confirmadas da conta, as mais recentes primeiro,
+    /// sem repetir peça (história 07). Fica de fora o pedido cancelado, o que
+    /// espera pagamento e o que teve todas as vendas canceladas. Só o id da
+    /// peça e a data: nem valor, nem vitrine, nem endereço.
+    ///
+    /// # Errors
+    ///
+    /// `validation-failed` com `limit` fora de 1 a 10.
+    pub async fn purchase_signals(
+        &self,
+        req: &PurchaseSignalsRequest,
+    ) -> Result<Vec<Value>, Problem> {
+        if req.limit == 0 || req.limit > 10 {
+            return Err(saci_commerce_kit::problem::invalid(
+                "limit",
+                "Use de 1 a 10.",
+            ));
+        }
+        let index = self
+            .store
+            .query_all(keys::account(&req.account_id), "ORD#".into())
+            .await?;
+        let mut out: Vec<Value> = Vec::new();
+        for entry in index.iter().rev() {
+            let Some((_, order_id)) = entry.sk.rsplit_once('#') else {
+                continue;
+            };
+            let Some((order, _)) = self
+                .store
+                .load::<OrderRecord>(&keys::order(order_id), keys::META)
+                .await?
+            else {
+                continue;
+            };
+            if order.status != "paid" {
+                continue;
+            }
+            let mut confirmed = false;
+            for id in &order.sale_ids {
+                let (sale, _) = self.sale(id).await?;
+                confirmed |= sale.status != st::CANCELLED && sale.status != st::PENDING_PAYMENT;
+            }
+            if !confirmed {
+                continue;
+            }
+            for line in &order.lines {
+                if out.len() == req.limit {
+                    return Ok(out);
+                }
+                if !out
+                    .iter()
+                    .any(|s| s["listing_id"] == line.listing_id.as_str())
+                {
+                    out.push(
+                        json!({ "listing_id": line.listing_id, "purchased_at": order.created_at }),
+                    );
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 impl InternalHandler for Orders {
     fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
         Box::pin(async move {
             match op {
+                "purchase_signals" => {
+                    let req: PurchaseSignalsRequest =
+                        serde_json::from_value(body).map_err(|e| {
+                            saci_commerce_kit::problem::invalid(
+                                "account_id",
+                                &format!("Pedido inválido: {e}"),
+                            )
+                        })?;
+                    reply(&json!({ "items": self.purchase_signals(&req).await? }))
+                }
                 "create_order" => {
                     reply(&json!({ "order": self.create_order(payload(body)?).await? }))
                 }
@@ -639,3 +724,7 @@ pub(crate) fn index_ops(sale: &SaleRecord) -> Result<Vec<WriteOp>, Problem> {
     let _ = sale_event;
     Ok(ops)
 }
+
+#[cfg(test)]
+#[path = "purchase_signals_tests.rs"]
+mod purchase_signals_tests;

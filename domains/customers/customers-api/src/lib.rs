@@ -9,6 +9,11 @@
 //! | `PUT`/`DELETE /v1/customers/me/favorites/{listing_id}` | `USER` |
 //! | `POST /v1/customers/newsletter-subscriptions` | `PUB-L` |
 //!
+//! Operações internas (função `customers-internal`), só para o `assistant`
+//! (história 07): `favorite_ids` (só os ids, mais recentes primeiro) e
+//! `personalization` (a Caipora pode usar o histórico de compras e os
+//! favoritos; padrão ligado).
+//!
 //! Com o cofre de dados pessoais (D9, seção 9.3), o CPF, o nome de registro,
 //! o contato e o endereço vivem no `saci-identity`. Este serviço guarda só o
 //! nome preferido, a **referência** do endereço (`addr_`) e os favoritos, e
@@ -18,7 +23,7 @@
 //!
 //! | `pk` | `sk` | Documento |
 //! | --- | --- | --- |
-//! | `ACC#<conta>` | `PROFILE` | nome preferido, referência do endereço, criação |
+//! | `ACC#<conta>` | `PROFILE` | nome preferido, referência do endereço, personalização, criação |
 //! | `ACC#<conta>` | `FAV#<anúncio>` | favorito, com a data |
 //! | `NEWS#<digital do e-mail>` | `META` | inscrição nas novidades (dois passos) |
 
@@ -31,7 +36,7 @@ use saci_commerce_kit::clock::Clock;
 use saci_commerce_kit::cursor::{CursorSigner, hmac_sha256};
 use saci_commerce_kit::events::{ConsumeError, Consumer, Event, data};
 use saci_commerce_kit::http::{self, HttpResult, HttpService, Request, Response};
-use saci_commerce_kit::internal::{self, InternalClient};
+use saci_commerce_kit::internal::{self, InternalClient, InternalHandler, reply, unknown_op};
 use saci_commerce_kit::limits;
 use saci_commerce_kit::problem::{invalid, not_found};
 use saci_commerce_kit::store::{DocumentStore, Item, StoreExt, WriteOp};
@@ -59,7 +64,7 @@ pub struct Customers {
 }
 
 /// O que fica guardado da pessoa.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileRecord {
     /// Nome preferido.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,8 +72,26 @@ pub struct ProfileRecord {
     /// Endereço de entrega no cofre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_ref: Option<String>,
+    /// A Caipora pode usar o histórico de compras e os favoritos (história 07).
+    #[serde(default = "enabled")]
+    pub personalization: bool,
     /// Criação.
     pub created_at: String,
+}
+
+const fn enabled() -> bool {
+    true
+}
+
+impl Default for ProfileRecord {
+    fn default() -> Self {
+        Self {
+            preferred_name: None,
+            address_ref: None,
+            personalization: true,
+            created_at: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +102,8 @@ struct Patch {
     email: Option<Option<String>>,
     #[serde(default, deserialize_with = "double")]
     phone: Option<Option<String>>,
+    #[serde(default)]
+    personalization: Option<bool>,
 }
 
 fn double<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
@@ -184,6 +209,7 @@ impl Customers {
         if let Some(name) = identity.get("name").filter(|v| !v.is_null()) {
             out["official_name"] = name.clone();
         }
+        out["personalization"] = json!(record.personalization);
         if let Some(p) = record
             .preferred_name
             .or_else(|| identity["preferred_name"].as_str().map(str::to_owned))
@@ -247,13 +273,18 @@ impl Customers {
             )
             .await?;
         }
-        if let Some(name) = patch.preferred_name {
-            let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-            if name.as_ref().is_some_and(|n| n.chars().count() > 60) {
-                return Err(invalid("preferred_name", "Use até 60 caracteres."));
-            }
+        if patch.preferred_name.is_some() || patch.personalization.is_some() {
             let mut record = self.record(&account).await?;
-            record.preferred_name = name;
+            if let Some(name) = patch.preferred_name {
+                let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+                if name.as_ref().is_some_and(|n| n.chars().count() > 60) {
+                    return Err(invalid("preferred_name", "Use até 60 caracteres."));
+                }
+                record.preferred_name = name;
+            }
+            if let Some(on) = patch.personalization {
+                record.personalization = on;
+            }
             self.store
                 .write(vec![WriteOp::put(Item::new(
                     pk(&account),
@@ -434,6 +465,75 @@ fn hex(bytes: &[u8]) -> String {
     hex::encode(bytes)
 }
 
+/// Máximo de favoritos em `favorite_ids`.
+const FAVORITE_IDS: usize = 50;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountRef {
+    account_id: String,
+}
+
+impl Customers {
+    /// Os ids dos favoritos da conta, mais recentes primeiro (até 50).
+    ///
+    /// # Errors
+    ///
+    /// Falha do banco.
+    pub async fn favorite_ids(&self, account: &str) -> Result<Vec<String>, Problem> {
+        let mut favs: Vec<(String, String)> = self
+            .store
+            .query_all(pk(account), "FAV#".into())
+            .await?
+            .into_iter()
+            .map(|i| {
+                let at = i.doc["at"].as_str().unwrap_or_default().to_owned();
+                (at, i.sk.trim_start_matches("FAV#").to_owned())
+            })
+            .collect();
+        favs.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(favs
+            .into_iter()
+            .take(FAVORITE_IDS)
+            .map(|(_, id)| id)
+            .collect())
+    }
+
+    /// A conta deixa a Caipora usar o histórico? Sem perfil, sim (padrão).
+    ///
+    /// # Errors
+    ///
+    /// Falha do banco.
+    pub async fn personalization(&self, account: &str) -> Result<bool, Problem> {
+        Ok(self
+            .store
+            .load::<ProfileRecord>(&pk(account), "PROFILE")
+            .await?
+            .is_none_or(|(r, _)| r.personalization))
+    }
+}
+
+impl InternalHandler for Customers {
+    fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
+        Box::pin(async move {
+            let account = || -> Result<String, Problem> {
+                serde_json::from_value::<AccountRef>(body.clone())
+                    .map(|a| a.account_id)
+                    .map_err(|e| invalid("account_id", &format!("Pedido inválido: {e}")))
+            };
+            match op {
+                "favorite_ids" => {
+                    reply(&json!({ "listing_ids": self.favorite_ids(&account()?).await? }))
+                }
+                "personalization" => {
+                    reply(&json!({ "enabled": self.personalization(&account()?).await? }))
+                }
+                _ => Err(unknown_op("customers", op)),
+            }
+        })
+    }
+}
+
 /// Cria o perfil quando a conta é verificada (`identity.account.verified.v1`).
 #[derive(Debug, Clone)]
 pub struct ProfileCreator(pub Customers);
@@ -499,3 +599,7 @@ mod privacy {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "personalization_tests.rs"]
+mod personalization_tests;

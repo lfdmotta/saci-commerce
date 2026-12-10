@@ -14,7 +14,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
+hyper = { workspace = true, features = ["client"] }
 hyper-util.workspace = true
 saci-authz.workspace = true
 saci-catalog-api.workspace = true

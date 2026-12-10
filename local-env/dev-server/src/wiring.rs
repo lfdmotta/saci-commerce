@@ -27,7 +27,7 @@ use saci_notifications_api::Notifications;
 use saci_notifications_dispatcher::{Dispatcher, InlineQueue, LogSender};
 use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
 use saci_reviews_api::Reviews;
-use saci_search_indexer::{Indexer, Search};
+use saci_search_indexer::{Indexer, Search, SearchInternal};
 use saci_sellers_api::{Sellers, WorkspaceProjector};
 use saci_shipping_api::carrier::{TableCarrier, TableDirectory};
 use saci_shipping_api::{LabelBuyer, Shipping};
@@ -94,6 +94,8 @@ pub(crate) struct App {
     pub identity_events: bool,
     /// `/v1/finance`: o `saci-finance-dev` (ponte, `SACI_DEV_FINANCE_URL`); sem ela, nada.
     pub finance: Option<Arc<dyn HttpService>>,
+    /// A Caipora de verdade (`SACI_DEV_ASSISTANT_URL`): `/v1/assistant` em fluxo.
+    pub assistant: Option<crate::assistant_bridge::AssistantBridge>,
     /// Chamadas internas em processo (o finance chama `orders` por `/internal/orders`).
     pub internal: Arc<LocalInternal>,
     /// Esteira de imagens.
@@ -177,6 +179,11 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     if let Some(bridge) = &finance_bridge {
         bridge.register_targets(&local, &["finance"]);
     }
+    // Com SACI_DEV_ASSISTANT_URL, o alvo interno assistant é o saci-assistant de verdade.
+    let assistant_bridge = crate::assistant_bridge::from_env()?;
+    if let Some(a) = &assistant_bridge {
+        a.bridge.register_targets(&local, &["assistant"]);
+    }
     let session_public_key = match &identity_bridge {
         Some(bridge) => bridge.session_public_key()?,
         None => session_key.public_key(),
@@ -194,12 +201,12 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         search: store(&bus),
         clock: Arc::clone(&clock),
     };
-    let search = Search::new(
+    let search = Arc::new(Search::new(
         Arc::clone(&indexer.search),
         Arc::clone(&clock),
         cursors.clone(),
         Duration::ZERO,
-    );
+    ));
     let sellers = Sellers {
         store: store(&bus),
         grants: grants.clone(),
@@ -286,12 +293,19 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     };
 
     local.register("catalog", Arc::new(catalog.clone()));
-    local.register("search", Arc::new(indexer.clone()));
+    local.register(
+        "search",
+        Arc::new(SearchInternal {
+            indexer: indexer.clone(),
+            search: Arc::clone(&search),
+        }),
+    );
     local.register("sellers", Arc::new(sellers.clone()));
     local.register("shipping", Arc::new(shipping.clone()));
     local.register("media", Arc::new(media.clone()));
     local.register("orders", Arc::new(orders.clone()));
     local.register("support", Arc::new(support.clone()));
+    local.register("customers", Arc::new(customers.clone()));
 
     let mut consumers: Vec<Arc<dyn Consumer>> = vec![
         Arc::new(saci_catalog_api::consumer::ArtisanSync(catalog.clone())),
@@ -372,6 +386,11 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
             bridge.clone(),
         )));
     }
+    if let Some(a) = &assistant_bridge {
+        consumers.push(Arc::new(crate::assistant_bridge::AssistantEvents(
+            a.bridge.clone(),
+        )));
+    }
     let worker = Worker {
         rx: Mutex::new(Some(rx)),
         consumers,
@@ -382,7 +401,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
 
     let app = App {
         catalog: Arc::new(catalog.clone()),
-        search: Arc::new(search),
+        search,
         sellers: Arc::new(sellers.clone()),
         customers: Arc::new(customers),
         reviews: Arc::new(reviews.clone()),
@@ -405,6 +424,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         },
         payments_bridge,
         finance: finance_bridge.map(|b| Arc::new(b) as Arc<dyn HttpService>),
+        assistant: assistant_bridge,
         internal: Arc::clone(&local),
         pipeline,
         quarantine,

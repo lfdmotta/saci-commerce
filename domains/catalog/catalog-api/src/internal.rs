@@ -6,7 +6,8 @@
 //! | `reserve` | `checkout` | Prende o estoque do pedido, com escrita condicional (peça única não sai duas vezes) |
 //! | `commit` | `checkout` | Confirma a reserva (o estoque já foi descontado) |
 //! | `release` | `checkout` | Devolve o estoque de um pedido não pago |
-//! | `public_listings` | `customers` (favoritos) | Anúncios públicos por id |
+//! | `public_listings` | `customers` (favoritos), `assistant` (Caipora) | Anúncios públicos por id, sem patrocínio (D8 da história 07) |
+//! | `listing_details` | `assistant` (Caipora) | A ficha pública por id (descrição e atributos), sem patrocínio |
 //! | `active_listings` | `sellers` (painel) | Quantas peças publicadas a vitrine tem |
 //!
 //! Reservar, confirmar e soltar são idempotentes por pedido: repetir não
@@ -21,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::{Catalog, stock_event};
-use crate::model::{Listing, ListingRecord, Reservation, keys, public_listing};
+use crate::model::{
+    Listing, ListingDetail, ListingRecord, Reservation, keys, listing_detail, public_listing,
+};
 
 /// Peça pedida.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +128,9 @@ impl InternalHandler for Catalog {
                 }
                 "public_listings" => reply(
                     &json!({ "items": self.public_listings(&payload::<Ids>(body)?.ids).await? }),
+                ),
+                "listing_details" => reply(
+                    &json!({ "items": self.listing_details(&payload::<Ids>(body)?.ids).await? }),
                 ),
                 _ => Err(unknown_op("catalog", op)),
             }
@@ -312,6 +318,26 @@ impl Catalog {
         Ok(())
     }
 
+    async fn listing_details(&self, ids: &[String]) -> Result<Vec<ListingDetail>, Problem> {
+        let now = self.clock.epoch();
+        let categories = self.categories().await?;
+        let mut out = Vec::new();
+        for id in ids.iter().take(48) {
+            if let Some((r, _)) = self
+                .store
+                .load::<ListingRecord>(&keys::listing(id), keys::META)
+                .await?
+                && r.is_public()
+                && let Some(category) = categories.iter().find(|c| c.slug == r.category)
+            {
+                let artisan = self.artisan(&r.storefront_id).await?;
+                // `listing_detail` já tira o patrocínio.
+                out.push(listing_detail(&r, &artisan, category, now));
+            }
+        }
+        Ok(out)
+    }
+
     async fn public_listings(&self, ids: &[String]) -> Result<Vec<Listing>, Problem> {
         let now = self.clock.epoch();
         let categories = self.categories().await?;
@@ -327,10 +353,18 @@ impl Catalog {
                 }
                 let artisan = self.artisan(&r.storefront_id).await?;
                 if let Some(category) = categories.iter().find(|c| c.slug == r.category) {
-                    out.push(public_listing(&r, &artisan, category, now));
+                    let mut listing = public_listing(&r, &artisan, category, now);
+                    // Fora dos espaços da feira, sem patrocínio: a Caipora trata
+                    // todos os anúncios em pé de igualdade (D8 da história 07).
+                    listing.sponsored = None;
+                    out.push(listing);
                 }
             }
         }
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "internal_tests.rs"]
+mod tests;

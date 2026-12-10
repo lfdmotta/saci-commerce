@@ -5,7 +5,7 @@
 //! | `api` | API Gateway | `catalog-api`: ficha, atributos, anúncios do artesão |
 //! | `search` | API Gateway | `search-indexer`: categorias, listas, busca, diretório, peças da vitrine |
 //! | `internal` | Invocação direta | estoque e leituras para `checkout`, `customers`, `sellers`, `shipping` |
-//! | `search-internal` | Invocação direta | `reindex_storefront`, `rebuild` |
+//! | `search-internal` | Invocação direta | `reindex_storefront`, `rebuild`, `search_internal` (Caipora) |
 //! | `indexer` | Fila de `catalog.listing.*` e `stock.changed` | projeção de busca |
 //! | `artisans` | Fila de `sellers.storefront.*` | perfis do diretório |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
@@ -28,7 +28,7 @@ use saci_commerce_kit::aws::lambda::{
 use saci_commerce_kit::aws::sdk_config;
 use saci_commerce_kit::clock::{Clock, SystemClock};
 use saci_commerce_kit::store::DocumentStore;
-use saci_search_indexer::{Indexer, Search};
+use saci_search_indexer::{Indexer, Search, SearchInternal};
 use serde_json::json;
 
 #[tokio::main]
@@ -68,7 +68,19 @@ async fn main() -> Result<(), Error> {
             run_http(Arc::new(search)).await
         }
         "internal" => run_internal(Arc::new(catalog)).await,
-        "search-internal" => run_internal(Arc::new(indexer()?)).await,
+        "search-internal" => {
+            let search = Search::new(
+                Arc::new(DynamoStore::from_env(&config, "SEARCH_TABLE")?),
+                Arc::clone(&clock),
+                cursors(&config).await?,
+                Duration::from_secs(30),
+            );
+            run_internal(Arc::new(SearchInternal {
+                indexer: indexer()?,
+                search: Arc::new(search),
+            }))
+            .await
+        }
         "indexer" => {
             run_consumer(
                 Arc::clone(&catalog_store),

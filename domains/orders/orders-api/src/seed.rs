@@ -126,6 +126,7 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
     let sale_status = match p.status.as_str() {
         "preparing" => st::AWAITING_SHIPMENT,
         "shipped" => st::SHIPPED,
+        "cancelled" => st::CANCELLED,
         _ => st::DELIVERED,
     };
     let mut sales = Vec::new();
@@ -183,7 +184,12 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
         id: p.id.clone(),
         number: p.number.clone(),
         account_id: Some(p.account_id.clone()),
-        status: "paid".into(),
+        // A compra cancelada da semente fica cancelada (antes virava entregue).
+        status: if sale_status == st::CANCELLED {
+            "cancelled".into()
+        } else {
+            "paid".into()
+        },
         lines: lines.clone(),
         subtotal: Money::brl(subtotal),
         shipping: Money::brl(freight),

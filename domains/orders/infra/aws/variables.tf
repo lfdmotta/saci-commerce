@@ -95,3 +95,9 @@ variable "privacy_exports" {
   })
   default = null
 }
+
+variable "assistant_callers" {
+  description = "Papéis das funções do domínio `assistant` (saci-assistant, história 07) que chamam as operações internas da Caipora. Em prod, ARNs da conta do assistant. Vazio: ninguém de fora chama."
+  type        = list(string)
+  default     = []
+}

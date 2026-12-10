@@ -66,7 +66,7 @@ tasks:
   deploy:
     desc: Implantação na nuvem é só pelo CI (deploy.yml → reusable-deploy-service.yml), sem chave fixa.
     cmds:
-      - echo "Use o workflow deploy.yml. Primeira vez: docs/runbooks/primeira-implantacao.md"
+      - 'echo "Use o workflow deploy.yml. Primeira vez: docs/runbooks/primeira-implantacao.md"'
 
   # --- Desenvolvimento com a interface ----------------------------------------------------
 

@@ -9,7 +9,7 @@
  * | `api` | ficha, atributos, anúncios do artesão | escrita e leitura por id |
  * | `search` | categorias, listas, busca, diretório, peças da vitrine | a mais acessada; lê a projeção em memória |
  * | `internal` | estoque (escrita condicional) e leituras para outros domínios | chamada pelo `checkout` na compra |
- * | `search-internal` | reindexar | rara |
+ * | `search-internal` | reindexar; `search_internal` da Caipora (história 07) | rara; a cada mensagem da Caipora |
  * | `indexer` | projeção de busca por eventos do catálogo | por evento |
  * | `artisans` | perfil do diretório por eventos das vitrines | por evento |
  * | `relay` | *outbox* → barramento | por stream |
@@ -39,8 +39,8 @@ module "domain" {
     closure         = { role = "closure", description = "Anúncios da vitrine que sai do ar, volta ou é encerrada (história 40)", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api             = { role = "api", description = "catalog-api: ficha, atributos e anúncios do artesão", tables_write = ["main"], invoke_internal = true }
     search          = { role = "search", description = "search-indexer: busca, listas, diretório e vitrine", memory_mb = 512, tables_read = ["search"], environment = { SEARCH_SNAPSHOT_SECS = "30" } }
-    internal        = { role = "internal", description = "Estoque e leituras do catálogo para outros domínios", tables_write = ["main"], invoke_internal = true }
-    search-internal = { role = "search-internal", description = "Reindexação da busca", timeout_seconds = 300, memory_mb = 512, tables_read = ["main"], tables_write = ["search"] }
+    internal        = { role = "internal", description = "Estoque e leituras do catálogo para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
+    search-internal = { role = "search-internal", description = "Reindexação da busca e a busca por filtros da Caipora (search_internal)", timeout_seconds = 300, memory_mb = 512, tables_read = ["main"], tables_write = ["search"], invoke_principals = var.assistant_callers }
     indexer         = { role = "indexer", description = "Projeção de busca a partir dos eventos do catálogo", timeout_seconds = 30, tables_read = ["main"], tables_write = ["search"] }
     artisans        = { role = "artisans", description = "Perfis do diretório a partir das vitrines", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
     relay           = { role = "relay", description = "Outbox do catálogo para o barramento", tables_read = ["main"] }

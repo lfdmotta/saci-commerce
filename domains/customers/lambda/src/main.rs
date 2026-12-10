@@ -4,6 +4,7 @@
 //! | --- | --- | --- |
 //! | `api` | API Gateway | `/v1/customers` |
 //! | `profiles` | Fila de `identity.account.verified.v1` | cria o perfil |
+//! | `internal` | Invocação direta | `favorite_ids` e `personalization` para o `assistant` (história 07) |
 //!
 //! Variáveis: `TABLE`, `SACI_CURSOR_KEY_PARAM`, `SACI_ENVIRONMENT`, `INTERNAL_<ALVO>_FUNCTION`.
 
@@ -11,7 +12,9 @@ use std::sync::Arc;
 
 use lambda_runtime::Error;
 use saci_commerce_kit::aws::dynamodb::DynamoStore;
-use saci_commerce_kit::aws::lambda::{cursors, init_telemetry, run_consumer, run_http};
+use saci_commerce_kit::aws::lambda::{
+    cursors, init_telemetry, run_consumer, run_http, run_internal,
+};
 use saci_commerce_kit::aws::sdk_config;
 use saci_commerce_kit::clock::{Clock, SystemClock};
 use saci_customers_api::{Customers, ProfileCreator};
@@ -37,6 +40,7 @@ async fn main() -> Result<(), Error> {
     };
     match function.as_str() {
         "api" => run_http(Arc::new(customers)).await,
+        "internal" => run_internal(Arc::new(customers)).await,
         "profiles" => run_consumer(store, vec![Arc::new(ProfileCreator(customers))], clock).await,
         // Outbox (o privacy.fulfilled.v1, história 40) para o barramento.
         "relay" => saci_commerce_kit::aws::lambda::run_relay(&config).await,

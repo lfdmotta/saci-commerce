@@ -24,12 +24,14 @@
 //! | `SACI_DEV_BIND` | `127.0.0.1` | Interface de rede (use `0.0.0.0` para o celular na mesma rede) |
 //! | `SACI_DEV_IDENTITY_URL` | — | Usa o `saci-identity-dev` (`http://localhost:8788`) no lugar do sandbox de `identity` e `kyc` (`identity_bridge.rs`) |
 //! | `SACI_DEV_FINANCE_URL` | — | Usa o `saci-finance-dev` (`http://localhost:8790`): `/v1/finance`, `sale_payment`, eventos e `POST /internal/orders` para ele (`finance_bridge.rs`) |
+//! | `SACI_DEV_ASSISTANT_URL` | — | Usa o `saci-assistant-dev` (`http://localhost:8791`), a Caipora: `/v1/assistant` em fluxo (SSE), `handoff_details`, eventos e `POST /internal/{catalog,orders,customers}` para ele (`assistant_bridge.rs`) |
 //! | `SACI_DEV_PAYMENTS_URL` | — | Usa o `saci-payments-dev` (`http://localhost:8789`) no lugar do sandbox de `payments`: `/v1/payments`, cobrança, Pix e eventos (`payments_bridge.rs`) |
 //! | `RUST_LOG` | `info` | Nível de log |
 //!
 //! Detalhes e roteiro de teste em `local-env/README.md`. **Só para
 //! desenvolvimento**: chaves geradas a cada início, dados em memória.
 
+mod assistant_bridge;
 mod finance_bridge;
 mod identity_bridge;
 mod payments_bridge;
@@ -42,8 +44,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -137,7 +139,7 @@ fn print_banner(public_url: &str) {
     println!();
 }
 
-type HyperResponse = hyper::Response<Full<Bytes>>;
+type HyperResponse = hyper::Response<assistant_bridge::Body>;
 
 async fn serve(
     app: &App,
@@ -155,26 +157,69 @@ async fn serve(
             || o.starts_with("http://localhost:")
             || o.starts_with("http://127.0.0.1:")
     });
-    let mut response = if req.method() == hyper::Method::OPTIONS {
+    let cors = allowed.map(cors_headers).unwrap_or_default();
+    let response = if req.method() == hyper::Method::OPTIONS {
         Response::no_content()
+    } else if let Some(bridge) = app
+        .assistant
+        .as_ref()
+        .filter(|_| req.uri().path().starts_with("/v1/assistant/"))
+    {
+        // A Caipora de verdade: repassada em fluxo, sem passar pelo `Response`.
+        let mut request = to_request(req, peer).await;
+        match authenticate(app, &mut request) {
+            Err(r) => finish(Err(r), &request.request_id),
+            Ok(()) => match bridge.forward(&request).await {
+                Ok(mut streamed) => {
+                    for (k, v) in &cors {
+                        if let (Ok(k), Ok(v)) = (
+                            hyper::header::HeaderName::try_from(*k),
+                            hyper::header::HeaderValue::try_from(v.as_str()),
+                        ) {
+                            streamed.headers_mut().insert(k, v);
+                        }
+                    }
+                    return streamed;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "ponte do assistant");
+                    finish(
+                        Err(saci_commerce_kit::problem::problem("assistant-unavailable")),
+                        &request.request_id,
+                    )
+                }
+            },
+        }
     } else {
         handle(app, req, peer).await
     };
-    if let Some(o) = allowed {
-        // CORS como a borda faria (só o site; o app nativo não usa CORS).
-        response = response
-            .header("access-control-allow-origin", o)
-            .header("access-control-allow-credentials", "true")
-            .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-            .header(
-                "access-control-allow-headers",
-                "Authorization, Content-Type, Idempotency-Key, If-Match, X-Client, X-Guest-Token, X-Conversation-Token, x-amz-checksum-sha256",
-            )
-            .header("access-control-expose-headers", "ETag, X-Request-Id, Location")
-            .header("access-control-max-age", "600")
-            .header("vary", "Origin");
+    let mut response = response;
+    for (k, v) in cors {
+        response = response.header(k, &v);
     }
     to_hyper(response)
+}
+
+/// CORS como a borda faria (só o site; o app nativo não usa CORS).
+fn cors_headers(origin: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("access-control-allow-origin", origin.to_owned()),
+        ("access-control-allow-credentials", "true".into()),
+        (
+            "access-control-allow-methods",
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS".into(),
+        ),
+        (
+            "access-control-allow-headers",
+            "Authorization, Content-Type, Idempotency-Key, If-Match, X-Client, X-Guest-Token, X-Conversation-Token, x-amz-checksum-sha256".into(),
+        ),
+        (
+            "access-control-expose-headers",
+            "ETag, X-Request-Id, Location".into(),
+        ),
+        ("access-control-max-age", "600".into()),
+        ("vary", "Origin".into()),
+    ]
 }
 
 fn to_hyper(r: Response) -> HyperResponse {
@@ -193,11 +238,12 @@ fn to_hyper(r: Response) -> HyperResponse {
         r.body.into_bytes()
     };
     builder
-        .body(Full::new(Bytes::from(body)))
-        .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new())))
+        .body(assistant_bridge::full(body))
+        .unwrap_or_else(|_| hyper::Response::new(assistant_bridge::full(Vec::new())))
 }
 
-async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> Response {
+/// O pedido do hyper no formato dos serviços (corpo inteiro).
+async fn to_request(req: hyper::Request<Incoming>, peer: SocketAddr) -> Request {
     let method = req.method().as_str().to_owned();
     let path = percent_decode(req.uri().path());
     let query_string = req.uri().query().unwrap_or_default().to_owned();
@@ -214,17 +260,22 @@ async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> R
         Ok(b) => b.to_bytes().to_vec(),
         Err(_) => Vec::new(),
     };
-    let request_id = saci_ids::Id::new(saci_ids::prefix::REQUEST).to_string();
-    let mut request = Request {
+    Request {
         method,
-        path: path.clone(),
+        path,
         query: parse_query(&query_string),
         headers,
         body,
         auth: None,
-        request_id: request_id.clone(),
+        request_id: saci_ids::Id::new(saci_ids::prefix::REQUEST).to_string(),
         source_ip: Some(peer.ip().to_string()),
-    };
+    }
+}
+
+async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> Response {
+    let mut request = to_request(req, peer).await;
+    let path = request.path.clone();
+    let request_id = request.request_id.clone();
 
     // Operações internas para outros servidores de desenvolvimento (só da máquina).
     // `orders` para o saci-finance-dev; `sellers`, `orders` e `support` para a
@@ -233,7 +284,8 @@ async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> R
     if let Some(target) = path.strip_prefix("/internal/")
         && peer.ip().is_loopback()
         && ((target == "orders" && app.finance.is_some())
-            || matches!(target, "sellers" | "orders" | "support"))
+            || matches!(target, "sellers" | "orders" | "support")
+            || (app.assistant.is_some() && assistant_bridge::serves(target)))
     {
         return internal_call(app, target, &request).await;
     }
@@ -419,6 +471,8 @@ async fn internal_call(app: &App, target: &str, req: &Request) -> Response {
             "Corpo {op, payload} esperado.",
         ));
     };
+    // `search_internal` mora na função da busca (alvo `search`).
+    let target = assistant_bridge::internal_target(target, &call.op);
     let out = match app.internal.call(target, &call.op, call.payload).await {
         Ok(v) => InternalResponse::Ok(v),
         Err(p) => InternalResponse::Error(p),
@@ -428,7 +482,8 @@ async fn internal_call(app: &App, target: &str, req: &Request) -> Response {
 
 /// Publica no barramento em processo um CloudEvent vindo de outro servidor de
 /// desenvolvimento: `payments.*` (saci-payments-dev), `finance.*`
-/// (saci-finance-dev) e `identity.*` (saci-identity-dev).
+/// (saci-finance-dev), `identity.*` (saci-identity-dev) e `assistant.*`
+/// (saci-assistant-dev).
 fn external_event(app: &App, req: &Request) -> Response {
     use saci_commerce_kit::store::EventSink;
     let Ok(event) = serde_json::from_slice::<saci_commerce_kit::events::Event>(&req.body) else {
@@ -440,7 +495,8 @@ fn external_event(app: &App, req: &Request) -> Response {
     let from_payments = app.payments_bridge.is_some() && event.event_type.starts_with("payments.");
     let from_finance = app.finance.is_some() && event.event_type.starts_with("finance.");
     let from_identity = app.identity_events && event.event_type.starts_with("identity.");
-    if !from_payments && !from_finance && !from_identity {
+    let from_assistant = app.assistant.is_some() && event.event_type.starts_with("assistant.");
+    if !from_payments && !from_finance && !from_identity && !from_assistant {
         return Response::problem(problem("forbidden"));
     }
     app.bus.publish(vec![event]);

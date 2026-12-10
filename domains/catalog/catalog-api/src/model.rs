@@ -217,6 +217,21 @@ impl ListingRecord {
         self.status == ListingStatus::Published
     }
 
+    /// Disponibilidade para a Caipora e a interface (história 07):
+    /// `made_to_order` quando a peça é feita depois do pedido
+    /// (`production_days` > 0), `ready_to_ship` quando está pronta e há estoque.
+    /// Pronta e sem estoque, nenhuma das duas (esgotada).
+    #[must_use]
+    pub fn availability(&self) -> Option<&'static str> {
+        if self.production_days > 0 {
+            Some("made_to_order")
+        } else if self.stock > 0 {
+            Some("ready_to_ship")
+        } else {
+            None
+        }
+    }
+
     /// Situação vista pela vitrine (`sold_out` quando publicado e sem estoque).
     #[must_use]
     pub fn seller_status(&self) -> &'static str {
@@ -470,6 +485,13 @@ pub struct Listing {
     pub tags: Vec<String>,
     /// Estoque.
     pub stock: u32,
+    /// `ready_to_ship` ou `made_to_order` (história 07). Ausente na peça
+    /// pronta-entrega sem estoque.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub availability: Option<String>,
+    /// Dias para ficar pronta (0 = pronta-entrega).
+    #[serde(default)]
+    pub production_days: u32,
     /// Prateleira da vitrine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<Shelf>,
@@ -574,6 +596,8 @@ pub fn public_listing(
         materials: record.materials.clone(),
         tags: record.tags.clone(),
         stock: record.stock,
+        availability: record.availability().map(str::to_owned),
+        production_days: record.production_days,
         section: record.section.clone(),
     }
 }
@@ -605,5 +629,51 @@ pub fn listing_detail(
                 value: a.display(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod availability_tests {
+    use super::ListingRecord;
+
+    fn seeds() -> Result<Vec<ListingRecord>, String> {
+        let launch: serde_json::Value =
+            serde_json::from_str(include_str!("../migrations/0001-launch-catalog.json"))
+                .map_err(|e| e.to_string())?;
+        serde_json::from_value(launch["listings"].clone()).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn sementes_sob_encomenda_e_pronta_entrega() -> Result<(), String> {
+        let listings = seeds()?;
+        let made: Vec<_> = listings
+            .iter()
+            .filter(|l| l.availability() == Some("made_to_order"))
+            .map(|l| l.title.as_str())
+            .collect();
+        assert_eq!(
+            made,
+            [
+                "Par de jarras com interior azul",
+                "Bowls empilháveis com copo"
+            ]
+        );
+        let ready = listings
+            .iter()
+            .filter(|l| l.availability() == Some("ready_to_ship"))
+            .count();
+        assert_eq!(ready, listings.len() - 2);
+        Ok(())
+    }
+
+    #[test]
+    fn pronta_sem_estoque_nao_tem_disponibilidade() -> Result<(), String> {
+        let mut listing = seeds()?.remove(0);
+        listing.production_days = 0;
+        listing.stock = 0;
+        assert_eq!(listing.availability(), None);
+        listing.production_days = 20;
+        assert_eq!(listing.availability(), Some("made_to_order"));
+        Ok(())
     }
 }
