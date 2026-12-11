@@ -39,6 +39,7 @@ saci-support-api.workspace = true
 saci-telemetry.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["net", "signal", "fs"] }
 tracing.workspace = true
 

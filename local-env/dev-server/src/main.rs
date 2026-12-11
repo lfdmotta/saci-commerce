@@ -26,6 +26,7 @@
 //! | `SACI_DEV_FINANCE_URL` | — | Usa o `saci-finance-dev` (`http://localhost:8790`): `/v1/finance`, `sale_payment`, eventos e `POST /internal/orders` para ele (`finance_bridge.rs`) |
 //! | `SACI_DEV_ASSISTANT_URL` | — | Usa o `saci-assistant-dev` (`http://localhost:8791`), a Caipora: `/v1/assistant` em fluxo (SSE), `handoff_details`, eventos e `POST /internal/{catalog,orders,customers}` para ele (`assistant_bridge.rs`) |
 //! | `SACI_DEV_PAYMENTS_URL` | — | Usa o `saci-payments-dev` (`http://localhost:8789`) no lugar do sandbox de `payments`: `/v1/payments`, cobrança, Pix e eventos (`payments_bridge.rs`) |
+//! | `SACI_DEV_TODAY` | — | Data de partida (`AAAA-MM-DD`) do relógio de `orders` e `checkout`, para ver prazos em dias úteis perto de feriados (`simulations.rs`) |
 //! | `RUST_LOG` | `info` | Nível de log |
 //!
 //! Detalhes e roteiro de teste em `local-env/README.md`. **Só para
@@ -35,10 +36,13 @@ mod assistant_bridge;
 mod finance_bridge;
 mod identity_bridge;
 mod payments_bridge;
+mod simulations;
 mod wiring;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+
+use saci_commerce_kit::clock::Clock as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -93,6 +97,13 @@ async fn run() -> Result<(), String> {
     if let Some(seeds) = seeds {
         seeds.run().await?;
     }
+    // Cada conta de exemplo ganha um aparelho virtual: os avisos dela aparecem
+    // em GET /dev/notifications mesmo sem o app no celular.
+    for account in simulations::demo_account_ids() {
+        simulations::ensure_virtual_device(&app, &account)
+            .await
+            .map_err(|p| format!("aparelho virtual: {}", p.code))?;
+    }
     let app = Arc::new(app);
     let origins = Arc::new(origins);
 
@@ -104,6 +115,9 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("não consegui abrir {addr}: {e}"))?;
     tracing::info!(%addr, %public_url, "saci-commerce-dev pronto");
     print_banner(&public_url);
+    if app.dev_clock.offset_secs() != 0 {
+        tracing::info!(hoje = %app.dev_clock.today(), "SACI_DEV_TODAY: orders e checkout começam nesta data");
+    }
 
     loop {
         let (stream, peer) = listener.accept().await.map_err(|e| e.to_string())?;
@@ -311,6 +325,12 @@ async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> R
     if let Err(r) = authenticate(app, &mut request) {
         return finish(Err(r), &request_id);
     }
+    // Conta nova (criada no servidor) também ganha o aparelho virtual.
+    if let Some(account) = request.auth.as_ref().and_then(|a| a.account_id.clone())
+        && let Err(p) = simulations::ensure_virtual_device(app, &account).await
+    {
+        tracing::warn!(code = %p.code, "aparelho virtual");
+    }
     let segments = request.segments();
     let service = match segments.as_slice() {
         [
@@ -388,6 +408,9 @@ fn authenticate(app: &App, req: &mut Request) -> Result<(), saci_commerce_kit::P
 }
 
 async fn dev_routes(app: &App, req: &Request, rest: &str) -> Response {
+    if let Some(response) = simulations::route(app, req, rest).await {
+        return response;
+    }
     let now = app.clock.epoch();
     let signed = |prefix: &str| -> Option<String> {
         let key = rest.strip_prefix(prefix)?.to_owned();

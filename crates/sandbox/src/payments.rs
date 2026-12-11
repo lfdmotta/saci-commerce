@@ -64,6 +64,40 @@ impl Sandbox {
             .ok_or_else(|| invalid("card_token", "Token vencido. Digite o cartão de novo."))?
             .0)
     }
+
+    /// Vence agora o Pix do pedido, como o `POST /dev/orders/{id}/pix/expire`
+    /// do `saci-payments-dev`: a próxima consulta de `charge_status` responde
+    /// `expired` e o `checkout` abandona a compra.
+    ///
+    /// # Returns
+    /// `true` se o Pix estava pendente e venceu; `false` se já estava pago,
+    /// vencido ou não é Pix.
+    ///
+    /// # Errors
+    /// `not-found` sem cobrança do pedido; falha do armazenamento.
+    pub async fn expire_pix(&self, order_id: &str) -> Result<bool, Problem> {
+        let key = format!("CHG#{order_id}");
+        let (mut charge, version) = self
+            .store
+            .load::<Value>(&key, "META")
+            .await?
+            .ok_or_else(saci_commerce_kit::problem::not_found)?;
+        let created = charge["created"].as_u64().unwrap_or(0);
+        let pending = charge["method"] == "pix"
+            && charge["result"]["status"] == "pending"
+            && self.clock.epoch() < created + PIX_AUTO_PAY_SECS;
+        if !pending {
+            return Ok(false);
+        }
+        charge["result"]["status"] = json!("expired");
+        self.store
+            .write(vec![WriteOp::replace(
+                Item::new(key, "META", &charge)?,
+                version,
+            )])
+            .await?;
+        Ok(true)
+    }
 }
 
 /// As rotas HTTP de `/v1/payments` e a tokenização (`/dev/psp/tokens`).

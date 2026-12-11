@@ -368,6 +368,13 @@ impl MemoryStore {
         self.len() == 0
     }
 
+    /// Apaga tudo (o `POST /dev/reset` do servidor de desenvolvimento).
+    pub fn clear(&self) {
+        if let Ok(mut d) = self.data.write() {
+            d.clear();
+        }
+    }
+
     /// Todos os itens (exportação do servidor de desenvolvimento).
     #[must_use]
     pub fn dump(&self) -> Vec<Item> {

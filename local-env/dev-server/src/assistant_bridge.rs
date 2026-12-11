@@ -8,7 +8,7 @@
 //! | --- | --- |
 //! | `/v1/assistant/*` | Repassado ao `saci-assistant-dev` **em fluxo**: cada pedaço do SSE segue para o cliente assim que chega, sem esperar o fim. A conta conferida aqui vai em `x-saci-dev-account` |
 //! | Alvo interno `assistant` (`handoff_details`) | `POST /internal/assistant` no `saci-assistant-dev` |
-//! | `catalog` (`public_listings`, `listing_details`, `search_internal`), `orders` (`purchase_signals`), `customers` (`favorite_ids`, `personalization`) | O assistant chama `POST /internal/{alvo}` daqui (só de `127.0.0.1`) |
+//! | `catalog` (`public_listings`, `listing_details`, `search_internal`), `orders` (`purchase_signals`, `create_customization`), `customers` (`favorite_ids`, `personalization`), `media` (envio e conferência da imagem de personalização, história 08) | O assistant chama `POST /internal/{alvo}` daqui (só de `127.0.0.1`) |
 //! | Eventos que o assistant assina | [`AssistantEvents`] entrega em `POST /dev/events` de lá |
 //! | `assistant.*` | O assistant os entrega em `POST /dev/events` daqui |
 
@@ -57,7 +57,7 @@ pub(crate) fn from_env() -> Result<Option<AssistantBridge>, String> {
 /// Os alvos internos que o `saci-assistant-dev` pode chamar aqui.
 #[must_use]
 pub(crate) fn serves(target: &str) -> bool {
-    matches!(target, "catalog" | "orders" | "customers")
+    matches!(target, "catalog" | "orders" | "customers" | "media")
 }
 
 /// `search_internal` é do catálogo no contrato, mas mora na função da busca

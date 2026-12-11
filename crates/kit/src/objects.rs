@@ -103,6 +103,13 @@ impl MemoryObjects {
         Self::default()
     }
 
+    /// Apaga tudo (o `POST /dev/reset` do servidor de desenvolvimento).
+    pub fn clear(&self) {
+        if let Ok(mut o) = self.objects.write() {
+            o.clear();
+        }
+    }
+
     /// As chaves guardadas, em ordem (testes e páginas de desenvolvimento).
     #[must_use]
     pub fn keys(&self) -> Vec<String> {

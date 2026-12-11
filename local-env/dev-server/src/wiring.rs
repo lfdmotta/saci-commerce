@@ -27,7 +27,7 @@ use saci_media_decoder::worker::WorkerCommand;
 use saci_media_pipeline::Pipeline;
 use saci_media_pipeline::customization::Decoder;
 use saci_notifications_api::Notifications;
-use saci_notifications_dispatcher::{Dispatcher, InlineQueue, LogSender};
+use saci_notifications_dispatcher::{Dispatcher, InlineQueue};
 use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
 use saci_reviews_api::Reviews;
 use saci_search_indexer::{Indexer, Search, SearchInternal};
@@ -36,6 +36,8 @@ use saci_shipping_api::carrier::{TableCarrier, TableDirectory};
 use saci_shipping_api::{LabelBuyer, Shipping};
 use saci_support_api::{Handoffs, Support};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use crate::simulations::{DevClock, Notices};
 
 /// Emissor e audiência das sessões do sandbox (os mesmos do ambiente local da plataforma).
 pub(crate) const USER_ISSUER: &str = "https://auth.local.saci";
@@ -127,11 +129,35 @@ pub(crate) struct App {
     pub clock: Arc<dyn Clock>,
     /// Segredo de teste da transportadora.
     pub carrier_secret: Vec<u8>,
+    /// `orders`, para as simulações de prazo (`simulations.rs`).
+    pub orders_api: Orders,
+    /// Os avisos que sairiam (`GET /dev/notifications`).
+    pub notices: Notices,
+    /// Aparelhos das contas (o aparelho virtual de cada conta).
+    pub notifications_store: Arc<MemoryStore>,
+    /// O relógio de `orders` e `checkout` (`SACI_DEV_TODAY`).
+    pub dev_clock: Arc<DevClock>,
+    /// Tudo o que o `POST /dev/reset` apaga.
+    pub memory_stores: Vec<Arc<MemoryStore>>,
+    /// Arquivos que o `POST /dev/reset` apaga.
+    pub memory_objects: Vec<Arc<MemoryObjects>>,
+    /// As sementes, que o `POST /dev/reset` aplica de novo.
+    pub seeds: Seeds,
 }
 
-fn store(bus: &Bus) -> Arc<MemoryStore> {
-    let s = Arc::new(MemoryStore::new());
+/// Os armazenamentos em memória criados, para o `POST /dev/reset` apagar.
+type Registry = Mutex<Vec<Arc<MemoryStore>>>;
+
+fn store(bus: &Bus, registry: &Registry) -> Arc<MemoryStore> {
+    registered(MemoryStore::new(), bus, registry)
+}
+
+fn registered(s: MemoryStore, bus: &Bus, registry: &Registry) -> Arc<MemoryStore> {
+    let s = Arc::new(s);
     s.set_sink(Arc::new(bus.clone()));
+    if let Ok(mut r) = registry.lock() {
+        r.push(Arc::clone(&s));
+    }
     s
 }
 
@@ -142,8 +168,12 @@ fn random_key() -> Vec<u8> {
 /// Monta o aplicativo e devolve também o trabalhador do barramento.
 pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    // SACI_DEV_TODAY: a data de partida de orders e checkout (prazos em dias úteis).
+    let dev_clock = Arc::new(DevClock::from_env()?);
+    let orders_clock: Arc<dyn Clock> = dev_clock.clone();
     let (tx, rx) = unbounded_channel();
     let bus = Bus(tx);
+    let registry: Registry = Mutex::new(Vec::new());
     let local = Arc::new(LocalInternal::new());
     let internal: Arc<LocalInternal> = Arc::clone(&local);
     let cursors = CursorSigner::new(&random_key());
@@ -161,7 +191,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     let dev_signer = DevUrlSigner::new(&format!("{public_url}/dev"), &random_key());
 
     let sandbox = Sandbox::new(
-        store(&bus),
+        store(&bus, &registry),
         Arc::clone(&clock),
         Arc::clone(&session_key),
         USER_ISSUER,
@@ -194,7 +224,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         None => session_key.public_key(),
     };
 
-    let catalog_store = store(&bus);
+    let catalog_store = store(&bus, &registry);
     let catalog = Catalog {
         store: catalog_store.clone(),
         clock: Arc::clone(&clock),
@@ -203,7 +233,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     };
     let indexer = Indexer {
         catalog: catalog_store,
-        search: store(&bus),
+        search: store(&bus, &registry),
         clock: Arc::clone(&clock),
     };
     let search = Arc::new(Search::new(
@@ -213,27 +243,27 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         Duration::ZERO,
     ));
     let sellers = Sellers {
-        store: store(&bus),
+        store: store(&bus, &registry),
         grants: grants.clone(),
         internal: internal.clone(),
         clock: Arc::clone(&clock),
         cdn_base_url: format!("{public_url}/dev/cdn"),
     };
     let customers = Customers {
-        store: store(&bus),
+        store: store(&bus, &registry),
         internal: internal.clone(),
         clock: Arc::clone(&clock),
         cursors: cursors.clone(),
         hash_key: random_key(),
     };
     let reviews = Reviews {
-        store: store(&bus),
+        store: store(&bus, &registry),
         internal: internal.clone(),
         clock: Arc::clone(&clock),
         cursors: cursors.clone(),
     };
     let files = Arc::new(MemoryObjects::new());
-    let shipping_store = store(&bus);
+    let shipping_store = store(&bus, &registry);
     let shipping = Shipping {
         store: shipping_store.clone(),
         internal: internal.clone(),
@@ -251,7 +281,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     };
     let customizations = Arc::new(MemoryObjects::new());
     let media = Media {
-        store: store(&bus),
+        store: store(&bus, &registry),
         signer: Arc::new(DevUploadSigner(dev_signer.clone().with_prefix("uploads"))),
         clock: Arc::clone(&clock),
         private: customizations.clone(),
@@ -270,28 +300,38 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         },
     };
     let orders = Orders {
-        store: store(&bus),
+        store: registered(
+            MemoryStore::new().with_clock(orders_clock.clone()),
+            &bus,
+            &registry,
+        ),
         internal: internal.clone(),
-        clock: Arc::clone(&clock),
+        clock: orders_clock.clone(),
         cursors: cursors.clone(),
     };
     let checkout = Checkout {
-        store: store(&bus),
+        store: registered(
+            MemoryStore::new().with_clock(orders_clock.clone()),
+            &bus,
+            &registry,
+        ),
         internal: internal.clone(),
-        clock: Arc::clone(&clock),
+        clock: orders_clock,
         guest_signer: guest_key.clone(),
         guest_issuer: GUEST_ISSUER.into(),
         guest_audience: GUEST_AUDIENCE.into(),
         guest_ttl_secs: 86_400,
     };
     let support = Support {
-        store: store(&bus),
+        store: store(&bus, &registry),
         internal: internal.clone(),
         clock: Arc::clone(&clock),
         cursors: cursors.clone(),
     };
+    let notifications_store = store(&bus, &registry);
+    let notices = Notices::default();
     let notifications = Notifications {
-        store: store(&bus),
+        store: notifications_store.clone(),
         clock: Arc::clone(&clock),
         hash_key: random_key(),
     };
@@ -299,7 +339,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         notifications: notifications.clone(),
         internal: internal.clone(),
         queue: Arc::new(InlineQueue {
-            sender: Arc::new(LogSender),
+            sender: Arc::new(notices.clone()),
             notifications: notifications.clone(),
         }),
     };
@@ -409,11 +449,17 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     let worker = Worker {
         rx: Mutex::new(Some(rx)),
         consumers,
-        dedup: Arc::new(MemoryStore::new()),
+        dedup: registered(MemoryStore::new(), &bus, &registry),
         clock: Arc::clone(&clock),
         seeds: None,
     };
 
+    let memory_objects = vec![
+        quarantine.clone(),
+        cdn.clone(),
+        files.clone(),
+        customizations.clone(),
+    ];
     let app = App {
         catalog: Arc::new(catalog.clone()),
         search,
@@ -453,6 +499,21 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         bus,
         clock,
         carrier_secret,
+        orders_api: orders.clone(),
+        notices,
+        notifications_store,
+        dev_clock,
+        memory_stores: registry.lock().map(|r| r.clone()).unwrap_or_default(),
+        memory_objects,
+        seeds: Seeds {
+            sandbox: sandbox.clone(),
+            catalog: catalog.clone(),
+            indexer: indexer.clone(),
+            sellers: sellers.clone(),
+            reviews: reviews.clone(),
+            orders: orders.clone(),
+            support: support.clone(),
+        },
     };
     let seeds = Seeds {
         sandbox,
@@ -473,7 +534,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
 }
 
 /// O que as sementes precisam.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Seeds {
     sandbox: Sandbox,
     catalog: Catalog,
