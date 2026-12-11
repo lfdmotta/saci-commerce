@@ -31,6 +31,7 @@ use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::customization::{self, Customization, CustomizationWrite};
 use crate::model::{
     ArtisanRecord, AttributeSpec, AttributeValue, CategoryRecord, ListingRecord, ListingStatus,
     Photo, SellerListing, keys, listing_detail,
@@ -67,6 +68,9 @@ pub struct ListingWrite {
     attributes: Vec<WriteAttribute>,
     #[serde(default)]
     photo_upload_ids: Vec<String>,
+    /// Regras de personalização (história 08). Ausente na edição: as gravadas ficam.
+    #[serde(default)]
+    customization: Option<CustomizationWrite>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -250,8 +254,15 @@ impl Catalog {
             "quantity": record.quantity, "production_days": record.production_days,
             "customizable": record.customizable, "ships_abroad": record.ships_abroad,
             "attributes": attributes,
+            "customization": record.customization,
             "photos": record.photos.iter().map(|p| json!({ "photo_id": p.photo_id, "url": p.url })).collect::<Vec<_>>(),
         });
+        let mut body = body;
+        if record.customization.is_none()
+            && let Some(o) = body.as_object_mut()
+        {
+            o.remove("customization");
+        }
         Ok(Response::ok(&body).header("etag", &etag(version)))
     }
 
@@ -262,7 +273,7 @@ impl Catalog {
         let now = self.clock.epoch();
         let store = StoreIdempotency(Arc::clone(&self.store));
         idempotency::run(&store, req, &account, now, || async {
-            let category = self.validate(&write).await?;
+            let (category, rules) = self.validate(&write).await?;
             let photos = self.resolve_photos(&storefront, &write, &[]).await?;
             let id = saci_ids::Id::new(saci_ids::prefix::LISTING).to_string();
             let at = self.clock.rfc3339();
@@ -279,6 +290,7 @@ impl Catalog {
                 stock: write.quantity,
                 production_days: write.production_days,
                 customizable: write.customizable,
+                customization: rules.map(|r| Customization::next(None, r)),
                 ships_abroad: write.ships_abroad,
                 attributes: attributes(&write),
                 photos,
@@ -324,7 +336,7 @@ impl Catalog {
         let (mut record, version) = self.owned(&storefront, id).await?;
         require_if_match(req, version)?;
         let write: ListingWrite = req.json()?;
-        let category = self.validate(&write).await?;
+        let (category, rules) = self.validate(&write).await?;
         let photos = self
             .resolve_photos(&storefront, &write, &record.photos)
             .await?;
@@ -341,6 +353,10 @@ impl Catalog {
         record.price = write.price.clone();
         record.production_days = write.production_days;
         record.customizable = write.customizable;
+        // Sem o campo (apps antigos), as regras gravadas ficam como estão.
+        if let Some(new) = rules {
+            record.customization = Some(Customization::next(record.customization.as_ref(), new));
+        }
         record.ships_abroad = write.ships_abroad;
         record.attributes = attributes(&write);
         record.materials = materials(&write);
@@ -503,7 +519,12 @@ impl Catalog {
             .ok_or_else(|| invalid("category", "Escolha uma categoria da lista."))
     }
 
-    async fn validate(&self, write: &ListingWrite) -> Result<CategoryRecord, Problem> {
+    /// Valida o corpo e devolve a categoria e as regras de personalização
+    /// normalizadas (ainda sem a versão), quando vieram.
+    async fn validate(
+        &self,
+        write: &ListingWrite,
+    ) -> Result<(CategoryRecord, Option<Customization>), Problem> {
         let title_len = write.title.trim().chars().count();
         if !(3..=120).contains(&title_len) {
             return Err(invalid(
@@ -562,7 +583,12 @@ impl Catalog {
                 ));
             }
         }
-        self.category(&write.category).await
+        let rules = write
+            .customization
+            .as_ref()
+            .map(customization::validate)
+            .transpose()?;
+        Ok((self.category(&write.category).await?, rules))
     }
 
     /// Fotos novas (`upl_`, precisam estar prontas no `media`) e mantidas (`pho_`).
