@@ -366,6 +366,10 @@ impl Orders {
             .load::<OrderRecord>(&keys::order(order_id), keys::META)
             .await?
             .ok_or_else(not_found)?;
+        if matches!(order.status.as_str(), "awaiting-payment" | "cancelled") {
+            // Antes de marcar: a repetição (varredura) solta o que faltou.
+            self.release_customizations(&order).await?;
+        }
         if order.status == "awaiting-payment" {
             order.status = "cancelled".into();
             order.updated_at = self.clock.rfc3339();

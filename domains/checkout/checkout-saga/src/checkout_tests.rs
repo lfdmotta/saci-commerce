@@ -282,3 +282,16 @@ async fn o_mesmo_cus_duas_vezes_na_sacola_e_recusado() -> Result<(), String> {
     assert_eq!(w.calls("catalog", "checkout_items"), [] as [Value; 0]);
     Ok(())
 }
+
+#[tokio::test]
+async fn cartao_recusado_cancela_o_pedido_para_devolver_o_cus() -> Result<(), String> {
+    let w = Arc::new(World::default());
+    *w.charge.lock().map_err(|e| e.to_string())? = Some("declined".into());
+    let c = checkout(&w)?;
+    let r = post(&c, &body(12_500), 1).await;
+    assert_eq!(r.status, 402, "{}", r.body);
+    // O orders.cancel devolve o cus_ a approved e a imagem a pending/.
+    assert_eq!(w.calls("orders", "cancel").len(), 1);
+    assert_eq!(w.calls("catalog", "release").len(), 1);
+    Ok(())
+}

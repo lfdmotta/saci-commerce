@@ -1158,6 +1158,58 @@ impl Orders {
         Ok(())
     }
 
+    /// A compra não se pagou (Pix vencido, cartão recusado, cancelada antes do
+    /// pagamento): cada pedido usado nela volta a `approved`, se o prazo para
+    /// pagar ainda corre, e a imagem volta a `pending/`; fora do prazo, o
+    /// pedido se encerra (`customer_timeout`, aviso à vitrine) e a imagem sai.
+    /// Idempotente: só toca o pedido `ordered` desta compra.
+    ///
+    /// # Errors
+    /// Falha do armazenamento ou do `media` (a varredura da saga repete).
+    pub async fn release_customizations(&self, order: &OrderRecord) -> Result<(), Problem> {
+        for id in order
+            .lines
+            .iter()
+            .filter_map(|l| l.customization_id.as_deref())
+        {
+            let Some((mut record, version)) = self.customization(id).await? else {
+                continue;
+            };
+            if record.status != status::ORDERED
+                || record.order_id.as_deref() != Some(order.id.as_str())
+            {
+                continue;
+            }
+            if self.customization_expired(&record) {
+                self.close_customization(
+                    record,
+                    version,
+                    "customer_timeout",
+                    Some("storefront"),
+                    "closed",
+                )
+                .await?;
+                continue;
+            }
+            if let Some(upload) = &record.upload_id {
+                let _: Value = internal::call(
+                    self.internal.as_ref(),
+                    "media",
+                    "release_customization_image",
+                    &json!({ "upload_id": upload, "customization_id": id }),
+                )
+                .await?;
+            }
+            record.status = status::APPROVED.into();
+            record.order_id = None;
+            record.updated_at = self.clock.rfc3339();
+            self.store
+                .write(self.customization_writes(&record, Some(version))?)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// A compra foi paga: os pedidos usados nela se encerram como `paid`, sem
     /// aviso e sem apagar a imagem (que já está em `orders/`).
     ///

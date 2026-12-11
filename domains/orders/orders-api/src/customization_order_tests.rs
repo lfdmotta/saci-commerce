@@ -536,3 +536,95 @@ async fn a_compra_guarda_a_imagem_antes_da_cobranca() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn compra_que_nao_se_paga_devolve_o_pedido_e_a_imagem() -> Result<(), String> {
+    let media = Arc::new(crate::customization::tests::Media::default());
+    let clock = Arc::new(saci_commerce_kit::clock::FixedClock::at(1_796_904_000));
+    let mut o =
+        crate::customization::tests::orders_with_media(Arc::new(Catalog::default()), media.clone());
+    o.clock = clock.clone();
+    approved(&o, "cus_01A").await?;
+    approved(&o, "cus_01B").await?;
+    let ops = |op: &str| -> Vec<Value> {
+        media
+            .0
+            .lock()
+            .map(|c| {
+                c.iter()
+                    .filter(|(o, _)| o == op)
+                    .map(|(_, b)| b.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    // Pix vencido ou cartão recusado: o checkout cancela o pedido.
+    o.create_order(new_order("ord_1", &[line(Some("cus_01A"), 4800)])?)
+        .await
+        .map_err(|p| p.code)?;
+    o.cancel("ord_1").await.map_err(|p| p.code)?;
+    let rec = o
+        .customization("cus_01A")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?
+        .0;
+    assert_eq!(
+        (rec.status.as_str(), rec.order_id.as_deref()),
+        ("approved", None)
+    );
+    assert_eq!(
+        ops("release_customization_image"),
+        [json!({ "upload_id": "upl_01JEX1", "customization_id": "cus_01A" })]
+    );
+    // Repetir o cancelamento não solta de novo.
+    o.cancel("ord_1").await.map_err(|p| p.code)?;
+    assert_eq!(ops("release_customization_image").len(), 1);
+
+    // Uma nova compra com o mesmo cus_ funciona.
+    let again = o
+        .create_order(new_order("ord_2", &[line(Some("cus_01A"), 4800)])?)
+        .await
+        .map_err(|p| p.code)?;
+    assert_eq!(again["subtotal"]["amount"], 6200);
+    let rec = o
+        .customization("cus_01A")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?
+        .0;
+    assert_eq!(
+        (rec.status.as_str(), rec.order_id.as_deref()),
+        ("ordered", Some("ord_2"))
+    );
+
+    // Fora do prazo para pagar: o pedido se encerra e a imagem sai.
+    o.create_order(new_order("ord_3", &[line(Some("cus_01B"), 4800)])?)
+        .await
+        .map_err(|p| p.code)?;
+    clock.advance(121 * 3600);
+    o.cancel("ord_3").await.map_err(|p| p.code)?;
+    let rec = o
+        .customization("cus_01B")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?
+        .0;
+    assert_eq!(
+        (rec.status.as_str(), rec.closed_reason.as_deref()),
+        ("closed", Some("customer_timeout"))
+    );
+    assert_eq!(
+        ops("release_customization_image").len(),
+        1,
+        "não solta o que vai ser apagado"
+    );
+    assert_eq!(
+        ops("discard_customization_image")
+            .last()
+            .map(|b| b["reason"].clone()),
+        Some(json!("closed"))
+    );
+    Ok(())
+}
