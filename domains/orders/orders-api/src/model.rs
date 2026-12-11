@@ -82,6 +82,10 @@ pub struct OrderLine {
     /// Dias de produção.
     #[serde(default)]
     pub production_days: u32,
+    /// Pedido de personalização combinado (`cus_`, história 08): a linha tem
+    /// chave própria (anúncio + pedido), o preço e o prazo combinados.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customization_id: Option<String>,
 }
 
 /// O pedido guardado.

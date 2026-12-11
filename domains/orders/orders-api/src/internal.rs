@@ -120,6 +120,34 @@ impl Orders {
         {
             return self.order_view(&existing).await;
         }
+        // Linhas personalizadas (história 08): o preço e o prazo combinados
+        // valem, e o pedido passa a `ordered` na mesma transação.
+        let mut new = new;
+        let mut customizations = Vec::new();
+        for line in &mut new.lines {
+            let Some(cus) = line.customization_id.clone() else {
+                continue;
+            };
+            let (mut record, version) = self
+                .approved_customization(&cus, None, &line.listing_id, line.quantity)
+                .await
+                .map_err(|p| {
+                    if p.code == "not-found" {
+                        problem("customization-unavailable")
+                    } else {
+                        p
+                    }
+                })?;
+            line.unit_price = record
+                .agreed_price
+                .clone()
+                .ok_or_else(|| problem("customization-unavailable"))?;
+            line.production_days = record.agreed_days.unwrap_or(line.production_days);
+            record.status = crate::customization::status::ORDERED.into();
+            record.order_id = Some(new.order_id.clone());
+            record.updated_at = self.clock.rfc3339();
+            customizations.push((record, version));
+        }
         let number = self.next_number().await?;
         let at = self.clock.rfc3339();
         let subtotal: i64 = new
@@ -136,7 +164,9 @@ impl Orders {
                 .filter(|l| l.storefront_id == choice.storefront_id)
                 .collect();
             let Some(first) = lines.first() else { continue };
+            // Outras peças da vitrine seguem o prazo mais longo.
             let production = lines.iter().map(|l| l.production_days).max().unwrap_or(0);
+            let agreed = lines.iter().any(|l| l.customization_id.is_some());
             sales.push(SaleRecord {
                 id: saci_ids::Id::new(saci_ids::prefix::SALE).to_string(),
                 order_id: new.order_id.clone(),
@@ -156,10 +186,19 @@ impl Orders {
                         photo_url: l.photo_url.clone(),
                         quantity: l.quantity,
                         unit_price: l.unit_price.clone(),
-                        customization: None,
+                        customization: l.customization_id.as_ref().and_then(|id| {
+                            customizations
+                                .iter()
+                                .find(|(r, _)| &r.id == id)
+                                .map(|(r, _)| Self::sale_copy(r))
+                        }),
                     })
                     .collect(),
-                deadline: json!({ "ship_by": at, "source": "listing", "production_days": production }),
+                deadline: json!({
+                    "ship_by": at,
+                    "source": if agreed { "agreed" } else { "listing" },
+                    "production_days": production,
+                }),
                 shipping: SaleShipping {
                     service: choice.service.clone(),
                     price: choice.price.clone(),
@@ -221,16 +260,34 @@ impl Orders {
                 format!("SAL#{}", s.id),
                 &SaleIndex::from(s),
             )?));
-            for item in &s.items {
+            // Uma vez por anúncio: a mesma peça pode vir comum e personalizada.
+            let mut listings: Vec<&str> = s.items.iter().map(|i| i.listing_id.as_str()).collect();
+            listings.sort_unstable();
+            listings.dedup();
+            for listing in listings {
                 ops.push(WriteOp::put(Item::new(
-                    keys::listing(&item.listing_id),
+                    keys::listing(listing),
                     format!("SAL#{}", s.id),
                     &json!({}),
                 )?));
             }
         }
+        for (record, version) in &customizations {
+            ops.extend(self.customization_writes(record, Some(*version))?);
+        }
         match self.store.write(ops).await {
-            Ok(()) | Err(StoreError::Conflict) => {}
+            Ok(()) => {}
+            Err(StoreError::Conflict) => {
+                // O pedido já existe (repetição da saga) ou um `cus_` já foi usado.
+                if self
+                    .store
+                    .load::<OrderRecord>(&keys::order(&order.id), keys::META)
+                    .await?
+                    .is_none()
+                {
+                    return Err(problem("customization-unavailable"));
+                }
+            }
             Err(e) => return Err(e.into()),
         }
         self.order_view(&self.order(&order.id).await?).await
@@ -290,6 +347,12 @@ impl Orders {
                 return Err(e);
             }
         }
+        let used: Vec<String> = order
+            .lines
+            .iter()
+            .filter_map(|l| l.customization_id.clone())
+            .collect();
+        self.settle_paid_customizations(order_id, &used).await?;
         self.order_view(&self.order(order_id).await?).await
     }
 
@@ -398,6 +461,7 @@ impl InternalHandler for Orders {
         Box::pin(async move {
             match op {
                 "create_customization" => self.create_customization(body).await,
+                "customizations_for_checkout" => self.customizations_for_checkout(body).await,
                 "purchase_signals" => {
                     let req: PurchaseSignalsRequest =
                         serde_json::from_value(body).map_err(|e| {
@@ -743,3 +807,7 @@ mod purchase_signals_tests;
 #[cfg(test)]
 #[path = "deadline_tests.rs"]
 mod deadline_tests;
+
+#[cfg(test)]
+#[path = "customization_order_tests.rs"]
+mod customization_order_tests;

@@ -418,6 +418,38 @@ pub struct ProposalAcceptance {
     pub production_days: u32,
 }
 
+/// `customizations_for_checkout`: as linhas personalizadas da compra.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutCustomizations {
+    #[serde(default)]
+    account_id: Option<String>,
+    items: Vec<CheckoutCustomizationItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckoutCustomizationItem {
+    customization_id: String,
+    claim_token: String,
+    listing_id: String,
+    quantity: u32,
+}
+
+/// Os itens da venda sem o envio da imagem, que nunca sai nas respostas.
+#[must_use]
+pub fn public_items(items: &[crate::model::SaleItem]) -> Value {
+    let mut v = json!(items);
+    if let Some(list) = v.as_array_mut() {
+        for item in list {
+            if let Some(c) = item.get_mut("customization").and_then(Value::as_object_mut) {
+                c.remove("upload_id");
+            }
+        }
+    }
+    v
+}
+
 /// `create_customization`: esquema fechado.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -917,6 +949,128 @@ impl Orders {
             closed += 1;
         }
         Ok(closed)
+    }
+
+    /// Confere um pedido para a compra: dono (comprovante ou conta, quando
+    /// `owner` é `Some`), peça, quantidade, situação `approved` e prazo. O
+    /// `create_order` passa `None`: o `checkout` já conferiu a posse.
+    ///
+    /// # Errors
+    /// `not-found` (comprovante errado), `customization-not-approved`,
+    /// `customization-unavailable` (vencido, usado, encerrado ou de outra peça).
+    pub async fn approved_customization(
+        &self,
+        id: &str,
+        owner: Option<(Option<&str>, Option<&str>)>,
+        listing_id: &str,
+        quantity: u32,
+    ) -> Result<(CustomizationRecord, u64), Problem> {
+        let (record, version) = self
+            .customization(id)
+            .await?
+            .ok_or_else(saci_commerce_kit::problem::not_found)?;
+        if let Some((claim, account)) = owner {
+            let owns = claim.is_some_and(|t| Self::claim_matches(&record, t))
+                || account.is_some_and(|a| record.account_id.as_deref() == Some(a));
+            if !owns {
+                return Err(saci_commerce_kit::problem::not_found());
+            }
+        }
+        match record.status.as_str() {
+            status::APPROVED => {}
+            status::AWAITING_ARTISAN | status::CHANGE_PROPOSED => {
+                return Err(problem("customization-not-approved"));
+            }
+            _ => return Err(problem("customization-unavailable")),
+        }
+        if record.listing_id != listing_id
+            || record.quantity != quantity
+            || self.customization_expired(&record)
+            || record.agreed_price.is_none()
+            || record.agreed_days.is_none()
+        {
+            return Err(problem("customization-unavailable"));
+        }
+        Ok((record, version))
+    }
+
+    /// `customizations_for_checkout` (só o `checkout`): o preço e o prazo
+    /// combinados de cada linha personalizada.
+    ///
+    /// # Errors
+    /// Como em [`Orders::approved_customization`].
+    pub async fn customizations_for_checkout(&self, body: Value) -> Result<Value, Problem> {
+        let r: CheckoutCustomizations = internal::payload(body)?;
+        let mut items = Vec::with_capacity(r.items.len());
+        for item in &r.items {
+            let (record, _) = self
+                .approved_customization(
+                    &item.customization_id,
+                    Some((Some(item.claim_token.as_str()), r.account_id.as_deref())),
+                    &item.listing_id,
+                    item.quantity,
+                )
+                .await?;
+            let mut out = json!({
+                "customization_id": record.id, "listing_id": record.listing_id,
+                "storefront_id": record.storefront_id, "quantity": record.quantity,
+                "unit_price": record.agreed_price, "production_days": record.agreed_days,
+                "specification": record.specification,
+            });
+            if let Some(upload) = &record.upload_id {
+                out["upload_id"] = json!(upload);
+            }
+            items.push(out);
+        }
+        Ok(json!({ "items": items }))
+    }
+
+    /// A compra foi paga: os pedidos usados nela se encerram como `paid`, sem
+    /// aviso e sem apagar a imagem (que já está em `orders/`).
+    ///
+    /// # Errors
+    /// Falha do armazenamento.
+    pub async fn settle_paid_customizations(
+        &self,
+        order_id: &str,
+        ids: &[String],
+    ) -> Result<(), Problem> {
+        for id in ids {
+            let Some((mut record, version)) = self.customization(id).await? else {
+                continue;
+            };
+            if record.status != status::ORDERED || record.order_id.as_deref() != Some(order_id) {
+                continue;
+            }
+            record.status = status::CLOSED.into();
+            record.closed_reason = Some("paid".into());
+            record.updated_at = self.clock.rfc3339();
+            self.store
+                .write(self.customization_writes(&record, Some(version))?)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// A cópia da especificação que vai para a venda (`items[].customization`).
+    #[must_use]
+    pub fn sale_copy(record: &CustomizationRecord) -> Value {
+        let mut v = json!({
+            "customization_id": record.id,
+            "options": record.specification.options.iter().map(|o| json!({
+                "name": o.name, "value": o.value, "changed": o.changed,
+            })).collect::<Vec<_>>(),
+            "instructions": record.specification.instructions,
+            "agreed_days": record.agreed_days,
+        });
+        if let Some(text) = &record.specification.text {
+            v["text"] = json!(text);
+        }
+        if let Some(upload) = &record.upload_id {
+            v["upload_id"] = json!(upload);
+            v["image"] = json!({ "format": "png" });
+        }
+        v
     }
 
     /// O comprovante de posse do pedido (`cl_<etiqueta>`).
