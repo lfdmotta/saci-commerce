@@ -129,9 +129,9 @@ async fn png_valido_chega_a_pending_e_nada_no_cdn() -> Result<(), String> {
     assert_eq!(
         e.private.keys(),
         [
-            format!("pending/{id}/model.png"),
-            format!("pending/{id}/preview.png"),
-            format!("pending/{id}/production.png"),
+            format!("customizations/pending/{id}/model.png"),
+            format!("customizations/pending/{id}/preview.png"),
+            format!("customizations/pending/{id}/production.png"),
         ]
     );
     assert_eq!(e.cdn.keys(), Vec::<String>::new(), "nada no CDN público");
@@ -384,7 +384,7 @@ fn under(e: &Env, prefix: &str) -> Vec<String> {
     e.private
         .keys()
         .into_iter()
-        .filter(|k| k.starts_with(prefix))
+        .filter(|k| k.starts_with(&format!("customizations/{prefix}")))
         .map(|k| k.rsplit('/').next().unwrap_or_default().to_owned())
         .collect()
 }

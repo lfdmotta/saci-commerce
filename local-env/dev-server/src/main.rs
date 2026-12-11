@@ -448,9 +448,10 @@ async fn dev_routes(app: &App, req: &Request, rest: &str) -> Response {
             };
             // As imagens de personalização ficam num armazenamento à parte, como
             // o balde privado da nuvem atrás de `files./customizations/*`.
-            let found = match key.strip_prefix("customizations/") {
-                Some(rest) => app.customizations.get(rest).await,
-                None => app.files.get(&key).await,
+            let found = if key.starts_with("customizations/") {
+                app.customizations.get(&key).await
+            } else {
+                app.files.get(&key).await
             };
             match found {
                 Ok(Some(o)) => file_response(o.content_type, &o.bytes, "private, no-store"),

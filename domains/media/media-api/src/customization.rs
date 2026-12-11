@@ -156,10 +156,15 @@ impl Custom {
 /// As três versões guardadas.
 pub const VERSIONS: [&str; 3] = ["production", "preview", "model"];
 
-/// Chave de uma versão no armazenamento privado.
+/// Raiz das chaves no balde privado: a mesma do caminho em `files.`
+/// (`/customizations/*`), que o CloudFront repassa inteiro ao balde.
+pub const ROOT: &str = "customizations";
+
+/// Chave de uma versão no armazenamento privado
+/// (`customizations/<prefixo>/<envio>/<versão>.png`).
 #[must_use]
 pub fn object_key(prefix: &str, upload_id: &str, version: &str) -> String {
-    format!("{prefix}/{upload_id}/{version}.png")
+    format!("{ROOT}/{prefix}/{upload_id}/{version}.png")
 }
 
 /// Chave na quarentena.
@@ -519,10 +524,7 @@ impl Media {
             .and_then(|c| c.stage.prefix())
             .ok_or_else(not_found)?;
         let expires = self.clock.epoch() + URL_SECS;
-        let path = format!(
-            "customizations/{}",
-            object_key(prefix, &r.upload_id, version)
-        );
+        let path = object_key(prefix, &r.upload_id, version);
         reply(&json!({
             "url": self.files.sign(&path, expires)?,
             "expires_at": rfc3339_epoch(expires),
