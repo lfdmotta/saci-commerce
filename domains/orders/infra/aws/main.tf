@@ -42,6 +42,8 @@ module "domain" {
     "GET /v1/orders/me/customizations"                                      = { access = "user", function = "api" }
     "GET /v1/orders/customizations/{customization_id}"                      = { access = "mixed", function = "api" }
     "POST /v1/orders/customizations/{customization_id}/claim"               = { access = "user", function = "api" }
+    "POST /v1/orders/customizations/{customization_id}/acceptance"          = { access = "mixed", function = "api" }
+    "POST /v1/orders/customizations/{customization_id}/cancel"              = { access = "mixed", function = "api" }
     "GET /v1/orders/me/customization-requests"                              = { access = "user", function = "api" }
     "GET /v1/orders/me/customization-requests/{customization_id}"           = { access = "user", function = "api" }
     "GET /v1/orders/me/customization-requests/{customization_id}/image"     = { access = "user", function = "api" }

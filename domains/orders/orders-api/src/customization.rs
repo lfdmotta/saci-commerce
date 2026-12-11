@@ -363,6 +363,16 @@ pub enum ArtisanResponse {
     },
 }
 
+/// O aceite da proposta: o preço e o prazo vistos na tela.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalAcceptance {
+    /// Preço por unidade visto.
+    pub unit_price: Money,
+    /// Prazo visto, em dias úteis.
+    pub production_days: u32,
+}
+
 /// `create_customization`: esquema fechado.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -483,6 +493,14 @@ pub fn closed_event(record: &CustomizationRecord, notify: &str) -> Result<Event,
         data["account_id"] = json!(account);
     }
     customization_event("closed", record, &data)
+}
+
+/// `customization-changed` com o pedido atual (para a tela se refazer).
+fn changed(record: &CustomizationRecord) -> Problem {
+    problem("customization-changed").with_extension(
+        "customization",
+        crate::customization_api::buyer_view(record),
+    )
 }
 
 /// Confere um preço por unidade: reais, acima de zero e o total da linha
@@ -717,6 +735,74 @@ impl Orders {
             _ => return Err(problem("invalid-state")),
         }
         self.close_customization(record, version, "withdrawn", Some("customer"), "rejected")
+            .await
+    }
+
+    /// Quem pediu aceita a proposta com os valores que viu. O aceite não
+    /// reinicia a contagem das 120 h.
+    ///
+    /// # Errors
+    /// `customization-changed` (valores diferentes ou sem proposta),
+    /// `customization-already-answered` (já aceito), `customization-unavailable`
+    /// (encerrado ou vencido), `validation-failed`.
+    pub async fn accept_customization(
+        &self,
+        mut record: CustomizationRecord,
+        version: u64,
+        seen: &ProposalAcceptance,
+    ) -> Result<CustomizationRecord, Problem> {
+        if !(1..=180).contains(&seen.production_days) || seen.unit_price.amount <= 0 {
+            return Err(invalid(
+                "unit_price",
+                "Confira o preço e o prazo da proposta.",
+            ));
+        }
+        let price = record
+            .proposed_price
+            .clone()
+            .unwrap_or_else(|| record.listing_price.clone());
+        let days = record.proposed_days.unwrap_or(record.estimated_days);
+        match record.status.as_str() {
+            status::CHANGE_PROPOSED => {}
+            status::APPROVED | status::ORDERED => {
+                return Err(problem("customization-already-answered"));
+            }
+            status::CLOSED => return Err(problem("customization-unavailable")),
+            // Ainda sem proposta: a tela está velha.
+            _ => return Err(changed(&record)),
+        }
+        if self.customization_expired(&record) {
+            return Err(problem("customization-unavailable"));
+        }
+        if seen.unit_price != price || seen.production_days != days {
+            return Err(changed(&record));
+        }
+        record.agreed_price = Some(price);
+        record.agreed_days = Some(days);
+        record.status = status::APPROVED.into();
+        record.updated_at = self.clock.rfc3339();
+        self.write_answer(self.customization_writes(&record, Some(version))?)
+            .await?;
+        Ok(record)
+    }
+
+    /// Quem pediu recusa a proposta ou desiste, antes da compra. Repetir num
+    /// pedido encerrado devolve o mesmo pedido.
+    ///
+    /// # Errors
+    /// `invalid-state` numa compra em andamento.
+    pub async fn cancel_customization(
+        &self,
+        record: CustomizationRecord,
+        version: u64,
+    ) -> Result<CustomizationRecord, Problem> {
+        let reason = match record.status.as_str() {
+            status::CLOSED => return Ok(record),
+            status::CHANGE_PROPOSED => "customer_declined_proposal",
+            status::AWAITING_ARTISAN | status::APPROVED => "customer_cancelled",
+            _ => return Err(problem("invalid-state")),
+        };
+        self.close_customization(record, version, reason, Some("storefront"), "closed")
             .await
     }
 

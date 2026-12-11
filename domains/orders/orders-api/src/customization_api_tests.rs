@@ -645,3 +645,119 @@ async fn retirar_so_antes_do_cliente_responder() -> Result<(), String> {
     assert_eq!(body(&r)?["code"], "customization-already-answered");
     Ok(())
 }
+
+async fn accept(o: &Orders, id: &str, n: u8, price: i64, days: u32) -> Response {
+    as_user(
+        o,
+        BUYER,
+        Request::new("POST", &format!("/v1/orders/customizations/{id}/acceptance"))
+            .with_header("Idempotency-Key", &key(n))
+            .with_json(&json!({ "unit_price": { "amount": price, "currency": "BRL" }, "production_days": days })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn aceitar_fixa_preco_e_prazo_e_valor_diferente_da_409() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    answer(
+        &o,
+        "cus_01A",
+        1,
+        &json!({ "decision": "propose_change",
+        "unit_price": { "amount": 6200, "currency": "BRL" }, "price_reason": "labor",
+        "production_days": 12, "days_reason": "quantity" }),
+    )
+    .await;
+    // A tela velha mostrava outro preço.
+    let r = accept(&o, "cus_01A", 2, 4800, 12).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    let v = body(&r)?;
+    assert_eq!(v["code"], "customization-changed");
+    assert_eq!(v["customization"]["proposed_price"]["amount"], 6200);
+    assert_eq!(stored(&o, "cus_01A").await?.status, "change_proposed");
+
+    let r = accept(&o, "cus_01A", 3, 6200, 12).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rec = stored(&o, "cus_01A").await?;
+    assert_eq!(rec.status, "approved");
+    assert_eq!(rec.agreed_price.map(|p| p.amount), Some(6200));
+    assert_eq!(rec.agreed_days, Some(12));
+    assert_eq!(
+        rec.expires_at, "2026-12-15T12:00:00Z",
+        "o aceite não reinicia as 120 h"
+    );
+    // Aceitar de novo com outra chave: já respondido.
+    let r = accept(&o, "cus_01A", 4, 6200, 12).await;
+    assert_eq!(body(&r)?["code"], "customization-already-answered");
+    Ok(())
+}
+
+#[tokio::test]
+async fn so_o_prazo_mudou_e_sem_aceite_nao_chega_a_approved() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    answer(&o, "cus_01A", 1, &json!({ "decision": "propose_change", "production_days": 12, "days_reason": "busy_schedule" })).await;
+    let rec = stored(&o, "cus_01A").await?;
+    assert_eq!(rec.status, "change_proposed");
+    assert_eq!(rec.agreed_days, None);
+    // O preço visto é o do anúncio, e o prazo é o novo.
+    let r = accept(&o, "cus_01A", 2, 0, 7).await;
+    assert_eq!(r.status, 422, "preço zero");
+    let r = accept(&o, "cus_01A", 3, rec.listing_price.amount.max(1), 7).await;
+    assert_eq!(r.status, 409, "o prazo visto é o velho");
+    Ok(())
+}
+
+#[tokio::test]
+async fn recusar_ou_desistir_encerra_e_apaga_a_imagem() -> Result<(), String> {
+    let media = Arc::new(Media::default());
+    let o = orders_with_media(Arc::new(Catalog::default()), media.clone());
+    let (_, guest_token) = two(&o).await?;
+    answer(
+        &o,
+        "cus_01CONTA",
+        1,
+        &json!({ "decision": "propose_change", "production_days": 12, "days_reason": "quantity" }),
+    )
+    .await;
+    let cancel = |id: &str, n: u8| {
+        Request::new("POST", &format!("/v1/orders/customizations/{id}/cancel"))
+            .with_header("Idempotency-Key", &key(n))
+    };
+    let r = as_user(&o, BUYER, cancel("cus_01CONTA", 2)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rec = stored(&o, "cus_01CONTA").await?;
+    assert_eq!(
+        (rec.status.as_str(), rec.closed_reason.as_deref()),
+        ("closed", Some("customer_declined_proposal"))
+    );
+    // Sem conta, pelo comprovante: desiste enquanto espera o artesão.
+    let r = o
+        .handle(cancel("cus_01SEMCONTA", 3).with_header("X-Customization-Claim", &guest_token))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rec = stored(&o, "cus_01SEMCONTA").await?;
+    assert_eq!(rec.closed_reason.as_deref(), Some("customer_cancelled"));
+    // Repetir num encerrado devolve o mesmo.
+    let r = as_user(&o, BUYER, cancel("cus_01CONTA", 4)).await;
+    assert_eq!(r.status, 200);
+    // Comprovante errado: 404.
+    let r = o
+        .handle(cancel("cus_01CONTA", 5).with_header("X-Customization-Claim", &guest_token))
+        .await;
+    assert_eq!(r.status, 404);
+    let discards = media
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|(op, _)| op == "discard_customization_image")
+        .count();
+    assert_eq!(discards, 2);
+    // A vitrine não responde mais a um encerrado.
+    let r = answer(&o, "cus_01SEMCONTA", 6, &json!({ "decision": "approve" })).await;
+    assert_eq!(r.status, 409);
+    Ok(())
+}

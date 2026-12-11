@@ -5,6 +5,8 @@
 //! | `GET /v1/orders/me/customizations` | `USER` |
 //! | `GET /v1/orders/customizations/{id}` | `USER` ou `CLAIM` |
 //! | `POST /v1/orders/customizations/{id}/claim` | `USER` + comprovante |
+//! | `POST /v1/orders/customizations/{id}/acceptance` | `USER` ou `CLAIM` |
+//! | `POST /v1/orders/customizations/{id}/cancel` | `USER` ou `CLAIM` |
 //! | `GET /v1/orders/me/customization-requests` | `SELLER:pedidos` |
 //! | `GET /v1/orders/me/customization-requests/{id}` | `SELLER:pedidos` |
 //! | `GET /v1/orders/me/customization-requests/{id}/image` | `SELLER:pedidos` (só a prévia) |
@@ -30,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::api::Orders;
 use crate::customization::{
-    ArtisanResponse, CustomizationRecord, IndexEntry, OPEN_PER_ACCOUNT, status,
+    ArtisanResponse, CustomizationRecord, IndexEntry, OPEN_PER_ACCOUNT, ProposalAcceptance, status,
 };
 use crate::model::keys;
 
@@ -112,6 +114,12 @@ impl Orders {
                 .map(|r| Response::ok(&buyer_view(&r))),
             ("POST", ["v1", "orders", "customizations", id, "claim"]) => {
                 self.claim_customization(req, id).await
+            }
+            ("POST", ["v1", "orders", "customizations", id, "acceptance"]) => {
+                self.buyer_write(req, id, true).await
+            }
+            ("POST", ["v1", "orders", "customizations", id, "cancel"]) => {
+                self.buyer_write(req, id, false).await
             }
             ("GET", ["v1", "orders", "me", "customization-requests"]) => {
                 self.customization_requests(req).await
@@ -285,6 +293,26 @@ impl Orders {
         Ok(Response::ok(
             &json!({ "url": signed["url"], "expires_at": signed["expires_at"] }),
         ))
+    }
+
+    /// Aceite ou desistência de quem pediu (conta ou comprovante), com
+    /// `Idempotency-Key`.
+    async fn buyer_write(&self, req: &Request, id: &str, accept: bool) -> HttpResult {
+        // A posse primeiro: comprovante errado é 404 antes de qualquer outra coisa.
+        self.buyer_customization(req, id).await?;
+        let seen: Option<ProposalAcceptance> = if accept { Some(req.json()?) } else { None };
+        let scope = auth::optional_user(req).map_or_else(|| format!("claim:{id}"), str::to_owned);
+        let store = StoreIdempotency(Arc::clone(&self.store));
+        let now = self.clock.epoch();
+        idempotency::run(&store, req, &scope, now, || async {
+            let (record, version) = self.buyer_customization_versioned(req, id).await?;
+            let record = match &seen {
+                Some(seen) => self.accept_customization(record, version, seen).await?,
+                None => self.cancel_customization(record, version).await?,
+            };
+            Ok(Response::ok(&buyer_view(&record)))
+        })
+        .await
     }
 
     /// Resposta (`answer`) ou retirada, com `Idempotency-Key`.
