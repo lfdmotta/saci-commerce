@@ -298,3 +298,46 @@ async fn reset_apaga_tudo_e_aplica_as_sementes_de_novo() -> Result<(), String> {
     customization(&app, "cus_01JSIMRESET").await?;
     Ok(())
 }
+
+/// Tarefa 66 (S-42): os serviços das Lambdas (os mesmos montados aqui)
+/// não atendem `/dev/*` (404, ou 401 antes da rota); as simulações só
+/// existem neste servidor, e `expire_pix` só com a feature `simulations`.
+#[tokio::test]
+async fn funcoes_da_nuvem_respondem_404_em_dev() -> Result<(), String> {
+    use saci_commerce_kit::http::HttpService;
+    let app = app().await?;
+    let services: [(&str, &std::sync::Arc<dyn HttpService>); 12] = [
+        ("catalog", &app.catalog),
+        ("search", &app.search),
+        ("sellers", &app.sellers),
+        ("customers", &app.customers),
+        ("reviews", &app.reviews),
+        ("shipping", &app.shipping),
+        ("carrier_hooks", &app.carrier_hooks),
+        ("media", &app.media),
+        ("checkout", &app.checkout),
+        ("orders", &app.orders),
+        ("support", &app.support),
+        ("notifications", &app.notifications),
+    ];
+    let paths = [
+        ("POST", "/dev/orders/customizations/cus_01J/expire"),
+        ("POST", "/dev/orders/customizations/sweep"),
+        ("GET", "/dev/notifications?account=acc_1"),
+        ("POST", "/dev/orders/ord_1/pix/expire"),
+        ("POST", "/dev/reset"),
+    ];
+    for (name, service) in services {
+        for (method, path) in paths {
+            let response = service.handle(local(method, path)).await;
+            // 404; os serviços que exigem sessão antes da rota recusam com 401.
+            // Nunca 2xx: a rota não existe ali.
+            assert!(
+                matches!(response.status, 404 | 401),
+                "{name}: {method} {path} -> {}",
+                response.status
+            );
+        }
+    }
+    Ok(())
+}

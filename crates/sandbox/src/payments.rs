@@ -65,6 +65,8 @@ impl Sandbox {
             .0)
     }
 
+    /// Só com a feature `simulations` (servidor de desenvolvimento, S-42).
+    ///
     /// Vence agora o Pix do pedido, como o `POST /dev/orders/{id}/pix/expire`
     /// do `saci-payments-dev`: a próxima consulta de `charge_status` responde
     /// `expired` e o `checkout` abandona a compra.
@@ -75,6 +77,7 @@ impl Sandbox {
     ///
     /// # Errors
     /// `not-found` sem cobrança do pedido; falha do armazenamento.
+    #[cfg(feature = "simulations")]
     pub async fn expire_pix(&self, order_id: &str) -> Result<bool, Problem> {
         let key = format!("CHG#{order_id}");
         let (mut charge, version) = self
