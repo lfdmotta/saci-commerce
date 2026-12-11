@@ -60,7 +60,10 @@ async fn com_a_conta_ou_com_o_comprovante_ve_o_pedido() -> Result<(), String> {
         v["options"][0],
         json!({ "name": "Cor do pano", "value": "Verde", "changed": true })
     );
-    assert_eq!(v["image"], json!({ "format": "png" }));
+    assert_eq!(
+        v["image"],
+        json!({ "format": "png", "width": 1800, "height": 1800 })
+    );
     for hidden in [
         "account_id",
         "upload_id",
@@ -396,6 +399,7 @@ async fn imagem_e_so_a_previa_assinada() -> Result<(), String> {
     // Pedido sem imagem: 404.
     let mut no_image = request("cus_01SEMIMAGEM");
     no_image.as_object_mut().ok_or("obj")?.remove("upload_id");
+    no_image.as_object_mut().ok_or("obj")?.remove("image");
     create(&o, no_image).await?;
     let r = as_storefront(
         &o,

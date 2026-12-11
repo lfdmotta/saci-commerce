@@ -170,8 +170,11 @@ async fn mesma_peca_comum_e_personalizada_numa_transacao_e_cus_de_uso_unico() ->
         ("ordered", Some("ord_1"))
     );
     // A vitrine não vê o envio da imagem na venda.
-    let text = serde_json::to_string(&crate::customization::public_items(&sale.items))
-        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&crate::customization::public_items(
+        &sale.items,
+        Some(&sale.number),
+    ))
+    .map_err(|e| e.to_string())?;
     assert!(!text.contains("upl_"));
 
     // Repetir a saga devolve o mesmo pedido.
@@ -207,5 +210,138 @@ async fn mesma_peca_comum_e_personalizada_numa_transacao_e_cus_de_uso_unico() ->
     let (sale, _): (SaleRecord, u64) = o.sale(&ord.sale_ids[0]).await.map_err(|p| p.code)?;
     // 10/12/2026 + 14 dias úteis (12 + 2): pula 25/12 e 01/01.
     assert_eq!(sale.deadline["ship_by"], "2026-12-31T12:00:00Z");
+    Ok(())
+}
+
+/// Venda paga com uma peça comum e duas versões personalizadas do pano.
+async fn paid_sale(o: &Orders) -> Result<String, String> {
+    approved(o, "cus_01A").await?;
+    let mut second = request("cus_01B");
+    second["specification"]["options"][0]["value"] = json!("Azul");
+    second["specification"]["text"] = json!("Casa da Vó");
+    second["specification"]["instructions"] = json!(["Letra cursiva"]);
+    create(o, second).await?;
+    let (rec, v) = o
+        .customization("cus_01B")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?;
+    o.answer_customization(rec, v, ArtisanResponse::Approve {})
+        .await
+        .map_err(|p| p.code)?;
+    let order = new_order(
+        "ord_1",
+        &[
+            line(None, 4800),
+            line(Some("cus_01A"), 4800),
+            line(Some("cus_01B"), 4800),
+        ],
+    )?;
+    o.create_order(order).await.map_err(|p| p.code)?;
+    o.mark_paid("ord_1").await.map_err(|p| p.code)?;
+    Ok(o.order("ord_1").await.map_err(|p| p.code)?.sale_ids[0].clone())
+}
+
+#[tokio::test]
+async fn comanda_sem_conversa_nem_quem_comprou_uma_por_versao() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    let sale_id = paid_sale(&o).await?;
+    let r = crate::customization_api::tests::as_storefront(
+        &o,
+        STF,
+        &["pedidos"],
+        saci_commerce_kit::http::Request::new("GET", &format!("/v1/orders/me/sales/{sale_id}")),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).map_err(|e| e.to_string())?;
+    let comandas: Vec<&Value> = v["items"]
+        .as_array()
+        .ok_or("items")?
+        .iter()
+        .filter_map(|i| i.get("comanda"))
+        .collect();
+    assert_eq!(
+        comandas.len(),
+        2,
+        "duas versões da mesma peça, duas comandas"
+    );
+    assert_eq!(
+        comandas[1],
+        &json!({
+            "sale_number": comandas[1]["sale_number"], "customization_id": "cus_01B",
+            "item": "Pano de prato pintado à mão", "quantity": 1,
+            "options": [{ "name": "Cor do pano", "value": "Azul" }, { "name": "Tamanho", "value": "M" }],
+            "text": "Casa da Vó", "instructions": ["Letra cursiva"],
+            "image": { "format": "png", "width": 1800, "height": 1800 },
+        })
+    );
+    let custom = &v["items"][2]["customization"];
+    assert_eq!(
+        custom["summary"],
+        "Cor do pano: Azul · Tamanho: M · Texto para a peça: Casa da Vó"
+    );
+    assert_eq!(custom["details"][3], "Instrução: Letra cursiva");
+    for c in &comandas {
+        let text = c.to_string();
+        for leaked in ["acc_", "upl_", "Ana", "Recife", "claim", "cnv_"] {
+            assert!(!text.contains(leaked), "{leaked} na comanda {text}");
+        }
+    }
+    assert!(!r.body.contains("upl_"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn imagem_da_venda_so_da_dona_e_ate_90_dias_da_entrega() -> Result<(), String> {
+    let clock = Arc::new(saci_commerce_kit::clock::FixedClock::at(1_796_904_000));
+    let mut o = orders_with(Arc::new(Catalog::default()));
+    o.clock = clock.clone();
+    let sale_id = paid_sale(&o).await?;
+    let path = |variant: &str| {
+        format!("/v1/orders/me/sales/{sale_id}/customizations/cus_01A/image?variant={variant}")
+    };
+    let get = |stf: &'static str, p: String| {
+        let o = &o;
+        async move {
+            crate::customization_api::tests::as_storefront(
+                o,
+                stf,
+                &["pedidos"],
+                saci_commerce_kit::http::Request::new("GET", &p),
+            )
+            .await
+        }
+    };
+    let r = get(STF, path("original")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("production.png") || r.body.contains("original.png"));
+    assert_eq!(get("stf_01OUTRA", path("original")).await.status, 404);
+    assert_eq!(get(STF, path("tela-cheia")).await.status, 422);
+    // O acesso fica registrado.
+    let log = o
+        .store
+        .query_all(keys::sale(&sale_id), "IMGACCESS#".into())
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].doc["variant"], "original");
+
+    // Entregue: 90 dias abre, 91 não.
+    let (mut sale, version): (SaleRecord, u64) = o.sale(&sale_id).await.map_err(|p| p.code)?;
+    sale.shipping.delivered_at = Some("2026-12-10T12:00:00Z".into());
+    sale.status = "delivered".into();
+    o.store
+        .write(vec![saci_commerce_kit::store::WriteOp::replace(
+            saci_commerce_kit::store::Item::new(keys::sale(&sale_id), keys::META, &sale)
+                .map_err(|e| e.to_string())?,
+            version,
+        )])
+        .await
+        .map_err(|e| e.to_string())?;
+    clock.advance(90 * 86_400);
+    assert_eq!(get(STF, path("preview")).await.status, 200);
+    clock.advance(86_400);
+    assert_eq!(get(STF, path("preview")).await.status, 404);
     Ok(())
 }

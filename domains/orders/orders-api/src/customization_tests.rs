@@ -124,6 +124,7 @@ pub(crate) fn request(id: &str) -> Value {
             "instructions": []
         },
         "upload_id": "upl_01JEX1",
+        "image": { "format": "png", "width": 1800, "height": 1800 },
         "account_id": BUYER,
     })
 }
@@ -277,6 +278,8 @@ async fn campos_fora_dos_limites_dao_422() -> Result<(), String> {
         ("/estimated_days", json!(181)),
         ("/rules_version", json!(0)),
         ("/upload_id", json!("arquivo.png")),
+        ("/image/format", json!("webp")),
+        ("/image/width", json!(3841)),
         ("/specification/text", json!("")),
         ("/specification/instructions", json!(["a", "b", "c", "d"])),
         ("/specification/options/0/value", json!("x".repeat(41))),

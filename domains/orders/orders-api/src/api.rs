@@ -308,7 +308,11 @@ impl Orders {
         Ok(Response::ok(&body))
     }
 
-    async fn owned_sale(&self, storefront: &str, id: &str) -> Result<SaleRecord, Problem> {
+    pub(crate) async fn owned_sale(
+        &self,
+        storefront: &str,
+        id: &str,
+    ) -> Result<SaleRecord, Problem> {
         match self
             .store
             .load::<SaleRecord>(&keys::sale(id), keys::META)
@@ -341,7 +345,7 @@ impl Orders {
         }
         let mut v = json!({
             "id": s.id, "number": s.number, "status": s.status, "placed_at": s.placed_at, "updated_at": s.updated_at,
-            "buyer": s.buyer, "items": crate::customization::public_items(&s.items), "deadline": s.deadline, "shipping": shipping, "history": s.history,
+            "buyer": s.buyer, "items": crate::customization::public_items(&s.items, Some(&s.number)), "deadline": s.deadline, "shipping": shipping, "history": s.history,
         });
         for (k, val) in [("invoice", &s.invoice), ("return", &s.return_info)] {
             if let Some(val) = val {

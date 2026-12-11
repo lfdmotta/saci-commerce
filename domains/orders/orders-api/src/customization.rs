@@ -264,6 +264,27 @@ impl Specification {
     }
 }
 
+/// Formato e medidas da versão de produção da imagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageInfo {
+    /// Sempre `png` (a esteira regrava toda versão).
+    pub format: Png,
+    /// Largura.
+    pub width: u32,
+    /// Altura.
+    pub height: u32,
+}
+
+/// O único formato da imagem de produção.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Png {
+    /// PNG.
+    #[default]
+    Png,
+}
+
 /// A declaração de autorização para foto de pessoas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -332,6 +353,9 @@ pub struct CustomizationRecord {
     /// Envio da imagem no `media`. Nunca sai nas respostas públicas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_id: Option<String>,
+    /// Formato e medidas da imagem de produção.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageInfo>,
     /// Declaração de autorização, quando houve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<Consent>,
@@ -436,14 +460,85 @@ struct CheckoutCustomizationItem {
     quantity: u32,
 }
 
-/// Os itens da venda sem o envio da imagem, que nunca sai nas respostas.
+/// As linhas de uma escolha ("Cor do pano: Verde"), do texto e das
+/// instruções, na ordem da comanda.
+fn spec_lines(c: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = c["options"]
+        .as_array()
+        .map(|o| {
+            o.iter()
+                .map(|o| {
+                    format!(
+                        "{}: {}",
+                        o["name"].as_str().unwrap_or_default(),
+                        o["value"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(text) = c["text"].as_str() {
+        lines.push(format!("Texto para a peça: {text}"));
+    }
+    if let Some(list) = c["instructions"].as_array() {
+        lines.extend(
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(|i| format!("Instrução: {i}")),
+        );
+    }
+    lines
+}
+
+/// Os itens da venda, sem o envio da imagem (que nunca sai nas respostas).
+/// Cada peça personalizada ganha `summary` e `details` (para os apps já
+/// instalados) e, com `sale_number` (venda paga), a comanda: só pedido,
+/// item, quantidade, escolhas, texto, instruções e a imagem.
 #[must_use]
-pub fn public_items(items: &[crate::model::SaleItem]) -> Value {
+pub fn public_items(items: &[crate::model::SaleItem], sale_number: Option<&str>) -> Value {
     let mut v = json!(items);
     if let Some(list) = v.as_array_mut() {
-        for item in list {
+        for (item, source) in list.iter_mut().zip(items) {
+            let Some(custom) = &source.customization else {
+                continue;
+            };
+            let lines = spec_lines(custom);
             if let Some(c) = item.get_mut("customization").and_then(Value::as_object_mut) {
                 c.remove("upload_id");
+                c.insert(
+                    "summary".into(),
+                    json!(
+                        lines
+                            .iter()
+                            .take(3)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    ),
+                );
+                c.insert("details".into(), json!(lines));
+            }
+            if let Some(number) = sale_number {
+                let mut comanda = json!({
+                    "sale_number": number,
+                    "customization_id": custom["customization_id"],
+                    "item": source.title,
+                    "quantity": source.quantity,
+                    "options": custom["options"].as_array().map(|o| o.iter().map(|o| json!({ "name": o["name"], "value": o["value"] })).collect::<Vec<_>>()).unwrap_or_default(),
+                });
+                if let Some(text) = custom.get("text").filter(|t| t.is_string()) {
+                    comanda["text"] = text.clone();
+                }
+                if custom["instructions"]
+                    .as_array()
+                    .is_some_and(|i| !i.is_empty())
+                {
+                    comanda["instructions"] = custom["instructions"].clone();
+                }
+                if let Some(image) = custom.get("image").filter(|i| i.is_object()) {
+                    comanda["image"] = image.clone();
+                }
+                item["comanda"] = comanda;
             }
         }
     }
@@ -464,6 +559,8 @@ pub struct CreateRequest {
     account_id: Option<String>,
     #[serde(default)]
     upload_id: Option<String>,
+    #[serde(default)]
+    image: Option<ImageInfo>,
     #[serde(default)]
     consent: Option<Consent>,
 }
@@ -501,6 +598,14 @@ impl CreateRequest {
             && !valid_id(upload, "upl_")
         {
             return Err(invalid("upload_id", "Id inválido."));
+        }
+        if let Some(image) = &self.image {
+            if self.upload_id.is_none() {
+                return Err(invalid("image", "As medidas só vêm com a imagem."));
+            }
+            if !(1..=3840).contains(&image.width) || !(1..=3840).contains(&image.height) {
+                return Err(invalid("image", "Medidas fora da versão de produção."));
+            }
         }
         if let Some(c) = &self.consent
             && (c.text_version.is_empty()
@@ -1068,7 +1173,9 @@ impl Orders {
         }
         if let Some(upload) = &record.upload_id {
             v["upload_id"] = json!(upload);
-            v["image"] = json!({ "format": "png" });
+        }
+        if let Some(image) = &record.image {
+            v["image"] = json!(image);
         }
         v
     }
@@ -1254,6 +1361,7 @@ impl Orders {
             days_reason: None,
             decline_reason: None,
             upload_id: r.upload_id,
+            image: r.image,
             consent: r.consent,
             claim_digest: sha256_hex(token.as_bytes()),
             expires_at: clock::rfc3339(expires),

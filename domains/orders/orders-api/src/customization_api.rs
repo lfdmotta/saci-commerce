@@ -12,6 +12,7 @@
 //! | `GET /v1/orders/me/customization-requests/{id}/image` | `SELLER:pedidos` (só a prévia) |
 //! | `POST /v1/orders/me/customization-requests/{id}/response` | `SELLER:pedidos` |
 //! | `POST /v1/orders/me/customization-requests/{id}/withdraw` | `SELLER:pedidos` |
+//! | `GET /v1/orders/me/sales/{sale}/customizations/{id}/image` | `SELLER:pedidos` (venda paga, até 90 dias da entrega) |
 //!
 //! A posse é pela conta dona ou pelo comprovante no cabeçalho
 //! `X-Customization-Claim`, nunca no endereço. Comprovante errado responde
@@ -38,6 +39,12 @@ use crate::model::keys;
 
 /// Cabeçalho do comprovante.
 pub const CLAIM_HEADER: &str = "x-customization-claim";
+
+/// Depois da entrega, a vitrine abre a imagem por 90 dias (CDC, art. 26).
+pub const SALE_IMAGE_DAYS: i64 = 90;
+
+/// O registro de cada acesso à imagem fica o mesmo prazo da imagem guardada.
+const ACCESS_LOG_SECS: u64 = 1827 * 86_400;
 
 /// Pedidos por página.
 const PAGE: usize = 10;
@@ -86,9 +93,8 @@ pub fn base_view(r: &CustomizationRecord) -> Value {
             v[field] = json!(value);
         }
     }
-    if r.upload_id.is_some() {
-        // A imagem de produção é sempre PNG; as medidas ficam no `media`.
-        v["image"] = json!({ "format": "png" });
+    if let Some(image) = &r.image {
+        v["image"] = json!(image);
     }
     v
 }
@@ -121,6 +127,19 @@ impl Orders {
             ("POST", ["v1", "orders", "customizations", id, "cancel"]) => {
                 self.buyer_write(req, id, false).await
             }
+            (
+                "GET",
+                [
+                    "v1",
+                    "orders",
+                    "me",
+                    "sales",
+                    sale,
+                    "customizations",
+                    id,
+                    "image",
+                ],
+            ) => self.sale_customization_image(req, sale, id).await,
             ("GET", ["v1", "orders", "me", "customization-requests"]) => {
                 self.customization_requests(req).await
             }
@@ -343,6 +362,56 @@ impl Orders {
         .await
     }
 
+    /// A imagem da peça personalizada na venda paga, para a comanda: prévia ou
+    /// original, assinada por 5 minutos, só a vitrine dona com a seção
+    /// `pedidos`, até 90 dias depois da entrega. Cada acesso é registrado.
+    async fn sale_customization_image(&self, req: &Request, sale_id: &str, id: &str) -> HttpResult {
+        let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+        let account = auth::user(req)?.to_owned();
+        let variant = match req.query("variant") {
+            Some(v @ ("preview" | "original")) => v.to_owned(),
+            _ => return Err(invalid("variant", "Use preview ou original.")),
+        };
+        // Só venda paga da própria vitrine (a não paga ou de outra é 404).
+        let sale = self.owned_sale(&storefront, sale_id).await?;
+        let upload_id = sale
+            .items
+            .iter()
+            .filter_map(|i| i.customization.as_ref())
+            .find(|c| c["customization_id"].as_str() == Some(id))
+            .and_then(|c| c["upload_id"].as_str())
+            .ok_or_else(not_found)?
+            .to_owned();
+        if let Some(delivered) = sale.shipping.delivered_at.as_deref().and_then(|d| {
+            time::OffsetDateTime::parse(d, &time::format_description::well_known::Rfc3339).ok()
+        }) && self.clock.now() > delivered + time::Duration::days(SALE_IMAGE_DAYS)
+        {
+            return Err(not_found());
+        }
+        let signed: Value = internal::call(
+            self.internal.as_ref(),
+            "media",
+            "customization_image_url",
+            &json!({ "upload_id": upload_id, "variant": variant }),
+        )
+        .await?;
+        let at = self.clock.rfc3339();
+        tracing::info!(sale = %sale_id, customization = %id, %variant, account = %account, "acesso à imagem da personalização");
+        self.store
+            .write(vec![saci_commerce_kit::store::WriteOp::put(
+                saci_commerce_kit::store::Item::new(
+                    keys::sale(sale_id),
+                    format!("IMGACCESS#{at}#{id}"),
+                    &json!({ "customization_id": id, "variant": variant, "account_id": account, "at": at }),
+                )?
+                .expiring(self.clock.epoch() + ACCESS_LOG_SECS),
+            )])
+            .await?;
+        Ok(Response::ok(
+            &json!({ "url": signed["url"], "expires_at": signed["expires_at"] }),
+        ))
+    }
+
     async fn my_customizations(&self, req: &Request) -> HttpResult {
         let account = auth::user(req)?.to_owned();
         let scope = format!("{account}:customizations");
@@ -422,4 +491,4 @@ impl Orders {
 
 #[cfg(test)]
 #[path = "customization_api_tests.rs"]
-mod tests;
+pub(crate) mod tests;
