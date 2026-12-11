@@ -32,6 +32,12 @@ routes:
     access: PUB
   - route: POST /v1/orders/customizations/{customization_id}/claim
     access: USER
+  - route: GET /v1/orders/me/customization-requests
+    access: SELLER:pedidos
+  - route: GET /v1/orders/me/customization-requests/{customization_id}
+    access: SELLER:pedidos
+  - route: GET /v1/orders/me/customization-requests/{customization_id}/image
+    access: SELLER:pedidos
 data:
   stores:
     - name: saci-<env>-orders

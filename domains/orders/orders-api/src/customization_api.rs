@@ -5,24 +5,29 @@
 //! | `GET /v1/orders/me/customizations` | `USER` |
 //! | `GET /v1/orders/customizations/{id}` | `USER` ou `CLAIM` |
 //! | `POST /v1/orders/customizations/{id}/claim` | `USER` + comprovante |
+//! | `GET /v1/orders/me/customization-requests` | `SELLER:pedidos` |
+//! | `GET /v1/orders/me/customization-requests/{id}` | `SELLER:pedidos` |
+//! | `GET /v1/orders/me/customization-requests/{id}/image` | `SELLER:pedidos` (só a prévia) |
 //!
 //! A posse é pela conta dona ou pelo comprovante no cabeçalho
 //! `X-Customization-Claim`, nunca no endereço. Comprovante errado responde
-//! 404, sem dizer se o pedido existe.
+//! 404, sem dizer se o pedido existe. A vitrine nunca vê dado de quem pediu
+//! (nem conta, nem primeiro nome, nem cidade).
 
 use std::sync::Arc;
 
 use saci_commerce_kit::Problem;
-use saci_commerce_kit::auth;
+use saci_commerce_kit::auth::{self, Section};
 use saci_commerce_kit::http::{HttpResult, Request, Response};
 use saci_commerce_kit::idempotency::{self, StoreIdempotency};
-use saci_commerce_kit::problem::{not_found, problem};
-use saci_commerce_kit::store::{Query, StoreError};
+use saci_commerce_kit::internal;
+use saci_commerce_kit::problem::{invalid, not_found, problem};
+use saci_commerce_kit::store::{Query, StoreError, StoreExt};
 use saci_commerce_kit::types::Page;
 use serde_json::{Value, json};
 
 use crate::api::Orders;
-use crate::customization::{CustomizationRecord, OPEN_PER_ACCOUNT};
+use crate::customization::{CustomizationRecord, IndexEntry, OPEN_PER_ACCOUNT, status};
 use crate::model::keys;
 
 /// Cabeçalho do comprovante.
@@ -104,6 +109,16 @@ impl Orders {
             ("POST", ["v1", "orders", "customizations", id, "claim"]) => {
                 self.claim_customization(req, id).await
             }
+            ("GET", ["v1", "orders", "me", "customization-requests"]) => {
+                self.customization_requests(req).await
+            }
+            ("GET", ["v1", "orders", "me", "customization-requests", id]) => self
+                .storefront_customization(req, id)
+                .await
+                .map(|(r, _)| Response::ok(&base_view(&r))),
+            ("GET", ["v1", "orders", "me", "customization-requests", id, "image"]) => {
+                self.customization_request_image(req, id).await
+            }
             _ => return None,
         };
         Some(result)
@@ -142,6 +157,108 @@ impl Orders {
         } else {
             Err(not_found())
         }
+    }
+
+    /// O pedido, se é da vitrine de quem chama (seção `pedidos`); senão 404.
+    ///
+    /// # Errors
+    /// `unauthorized`, `forbidden`, `not-found`.
+    pub async fn storefront_customization(
+        &self,
+        req: &Request,
+        id: &str,
+    ) -> Result<(CustomizationRecord, u64), Problem> {
+        let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+        let (record, version) = self.customization(id).await?.ok_or_else(not_found)?;
+        if record.storefront_id != storefront {
+            return Err(not_found());
+        }
+        Ok((record, version))
+    }
+
+    /// "Personalizações a responder" (`status=awaiting_artisan`, as que vencem
+    /// antes primeiro) e as outras, as mais novas primeiro.
+    async fn customization_requests(&self, req: &Request) -> HttpResult {
+        let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+        let wanted = req.query("status");
+        if let Some(s) = wanted
+            && ![
+                status::AWAITING_ARTISAN,
+                status::CHANGE_PROPOSED,
+                status::APPROVED,
+                status::ORDERED,
+                status::CLOSED,
+            ]
+            .contains(&s)
+        {
+            return Err(invalid("status", "Situação desconhecida."));
+        }
+        let scope = format!(
+            "{storefront}:customization-requests:{}",
+            wanted.unwrap_or("all")
+        );
+        let after = req
+            .query("cursor")
+            .map(|c| self.cursors.decode(&scope, c))
+            .transpose()?;
+        let mut index: Vec<(String, IndexEntry)> = self
+            .store
+            .query_all(keys::storefront(&storefront), "CUS#".into())
+            .await?
+            .into_iter()
+            .filter_map(|i| {
+                serde_json::from_value::<IndexEntry>(i.doc)
+                    .ok()
+                    .map(|e| (i.sk, e))
+            })
+            .filter(|(_, e)| wanted.is_none_or(|w| e.status == w))
+            .collect();
+        // O índice é por criação: o prazo do artesão é a criação + 72 h, então
+        // os mais antigos vencem antes.
+        let oldest_first = wanted == Some(status::AWAITING_ARTISAN);
+        if !oldest_first {
+            index.reverse();
+        }
+        let start = after
+            .as_deref()
+            .and_then(|a| index.iter().position(|(sk, _)| sk == a).map(|p| p + 1))
+            .unwrap_or(0);
+        let mut items = Vec::new();
+        let mut last = None;
+        for (sk, entry) in index.iter().skip(start).take(PAGE) {
+            if let Some((r, _)) = self.customization(&entry.customization_id).await?
+                && r.storefront_id == storefront
+            {
+                items.push(base_view(&r));
+            }
+            last = Some(sk.clone());
+        }
+        let more = start + PAGE < index.len();
+        let next_cursor = last
+            .filter(|_| more)
+            .map(|l| self.cursors.encode(&scope, &l));
+        Ok(Response::ok(&Page { items, next_cursor }))
+    }
+
+    /// A prévia (800 px) por endereço assinado de 5 minutos. O arquivo de
+    /// produção só sai com a comanda, depois do pagamento.
+    async fn customization_request_image(&self, req: &Request, id: &str) -> HttpResult {
+        let (record, _) = self.storefront_customization(req, id).await?;
+        let upload_id = record
+            .upload_id
+            .as_deref()
+            .filter(|_| record.is_open())
+            .ok_or_else(not_found)?;
+        let signed: Value = internal::call(
+            self.internal.as_ref(),
+            "media",
+            "customization_image_url",
+            &json!({ "upload_id": upload_id, "variant": "preview" }),
+        )
+        .await?;
+        Ok(Response::ok(
+            &json!({ "url": signed["url"], "expires_at": signed["expires_at"] }),
+        ))
     }
 
     async fn my_customizations(&self, req: &Request) -> HttpResult {

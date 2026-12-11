@@ -71,9 +71,36 @@ impl saci_commerce_kit::store::EventSink for Sink {
     }
 }
 
+/// `media` simulado: guarda as chamadas e assina com um endereço de exemplo.
+#[derive(Debug, Default)]
+pub(crate) struct Media(pub Mutex<Vec<(String, Value)>>);
+
+impl InternalHandler for Media {
+    fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
+        Box::pin(async move {
+            if let Ok(mut c) = self.0.lock() {
+                c.push((op.to_owned(), body.clone()));
+            }
+            match op {
+                "customization_image_url" => reply(&json!({
+                    "url": format!("https://files.saci.art.br/customizations/pending/{}/{}.png?sig=teste",
+                        body["upload_id"].as_str().unwrap_or_default(), body["variant"].as_str().unwrap_or_default()),
+                    "expires_at": "2026-12-10T12:05:00Z",
+                })),
+                _ => reply(&json!({ "upload_id": body["upload_id"] })),
+            }
+        })
+    }
+}
+
 pub(crate) fn orders_with(catalog: Arc<Catalog>) -> Orders {
+    orders_with_media(catalog, Arc::new(Media::default()))
+}
+
+pub(crate) fn orders_with_media(catalog: Arc<Catalog>, media: Arc<Media>) -> Orders {
     let local = Arc::new(LocalInternal::new());
     local.register("catalog", catalog);
+    local.register("media", media);
     Orders {
         store: Arc::new(MemoryStore::new()),
         internal: local,
