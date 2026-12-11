@@ -315,3 +315,63 @@ async fn imagem_recusada_ou_de_outra_conversa_nao_sai() -> Result<(), String> {
     assert_eq!(other.err().as_deref(), Some("not-found"));
     Ok(())
 }
+
+/// Uma imagem de 800 px com um QR Code de verdade (6 px por módulo).
+fn with_qr(data: &str) -> Vec<u8> {
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        return Vec::new();
+    };
+    let colors = code.to_colors();
+    let n = code.width();
+    png_bytes(&RgbaImage::from_fn(800, 800, |x, y| {
+        let (mx, my) = (x as usize / 6, y as usize / 6);
+        let dark = (4..4 + n).contains(&mx)
+            && (4..4 + n).contains(&my)
+            && colors[(my - 4) * n + (mx - 4)] == qrcode::Color::Dark;
+        if dark {
+            Rgba([0, 0, 0, 255])
+        } else {
+            Rgba([255, 255, 255, 255])
+        }
+    }))
+}
+
+#[tokio::test]
+async fn qr_de_whatsapp_recusa_com_o_tipo_e_sem_o_conteudo() -> Result<(), String> {
+    let e = env();
+    let png = with_qr("https://wa.me/5500000000000");
+    let (id, verdict) = upload(&e, "image/png", &png, &png).await?;
+    assert_eq!(verdict, Some(Verdict::Rejected("qr-contact")));
+    assert_eq!(
+        status(&e, &id).await?,
+        json!({ "upload_id": id, "status": "rejected", "rejection_reason": "qr-contact", "qr_contact_kind": "whatsapp" })
+    );
+    assert_eq!(e.private.keys(), Vec::<String>::new());
+    // O conteúdo lido não fica no registro do envio.
+    let stored = e
+        .pipeline
+        .media
+        .store
+        .get(&saci_media_api::upload_pk(&id), "META")
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("sem registro")?;
+    let raw = stored.doc.to_string();
+    assert!(
+        !raw.contains("wa.me") && !raw.contains("5500000000000"),
+        "{raw}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn qr_de_site_passa() -> Result<(), String> {
+    let e = env();
+    let png = with_qr("https://ateliebarrovivo.exemplo/colecao");
+    let (id, _) = upload(&e, "image/png", &png, &png).await?;
+    assert_eq!(
+        model(&e, &id).await?["qr_code"],
+        json!({ "status": "pass" })
+    );
+    Ok(())
+}
