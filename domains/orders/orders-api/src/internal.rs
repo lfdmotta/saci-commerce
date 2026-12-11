@@ -397,6 +397,7 @@ impl InternalHandler for Orders {
     fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
         Box::pin(async move {
             match op {
+                "create_customization" => self.create_customization(body).await,
                 "purchase_signals" => {
                     let req: PurchaseSignalsRequest =
                         serde_json::from_value(body).map_err(|e| {

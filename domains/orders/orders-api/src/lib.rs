@@ -13,6 +13,7 @@
 //! Publica `orders.sale.{ready,shipped,delivered}.v1`.
 
 pub mod api;
+pub mod customization;
 pub mod export;
 pub mod internal;
 pub mod model;
