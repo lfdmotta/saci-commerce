@@ -38,6 +38,10 @@ routes:
     access: SELLER:pedidos
   - route: GET /v1/orders/me/customization-requests/{customization_id}/image
     access: SELLER:pedidos
+  - route: POST /v1/orders/me/customization-requests/{customization_id}/response
+    access: SELLER:pedidos
+  - route: POST /v1/orders/me/customization-requests/{customization_id}/withdraw
+    access: SELLER:pedidos
 data:
   stores:
     - name: saci-<env>-orders

@@ -410,3 +410,238 @@ async fn imagem_e_so_a_previa_assinada() -> Result<(), String> {
     assert_eq!(r.status, 404);
     Ok(())
 }
+
+async fn answer(o: &Orders, id: &str, n: u8, decision: &Value) -> Response {
+    as_storefront(
+        o,
+        STF,
+        &["pedidos"],
+        Request::new(
+            "POST",
+            &format!("/v1/orders/me/customization-requests/{id}/response"),
+        )
+        .with_header("Idempotency-Key", &key(n))
+        .with_json(decision),
+    )
+    .await
+}
+
+async fn stored(o: &Orders, id: &str) -> Result<crate::customization::CustomizationRecord, String> {
+    Ok(o.customization(id)
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?
+        .0)
+}
+
+#[tokio::test]
+async fn as_tres_respostas_levam_a_situacao_certa() -> Result<(), String> {
+    let catalog = Arc::new(Catalog::default());
+    *catalog.price.lock().map_err(|e| e.to_string())? = 4800;
+    let media = Arc::new(Media::default());
+    let sink = Arc::new(crate::customization::tests::Sink::default());
+    let store = Arc::new(saci_commerce_kit::store::MemoryStore::new());
+    store.set_sink(sink.clone());
+    let mut o = orders_with_media(catalog.clone(), media.clone());
+    o.store = store;
+    for id in ["cus_01A", "cus_01B", "cus_01C", "cus_01D"] {
+        create(&o, request(id)).await?;
+    }
+    // O preço do anúncio muda depois do pedido: o combinado não muda.
+    *catalog.price.lock().map_err(|e| e.to_string())? = 9900;
+
+    let r = answer(&o, "cus_01A", 1, &json!({ "decision": "approve" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let approved = stored(&o, "cus_01A").await?;
+    assert_eq!(approved.status, "approved");
+    assert_eq!(approved.agreed_price.map(|p| p.amount), Some(4800));
+    assert_eq!(approved.agreed_days, Some(7));
+    assert_eq!(
+        approved.expires_at, "2026-12-15T12:00:00Z",
+        "120 h a partir da resposta"
+    );
+
+    let r = answer(
+        &o,
+        "cus_01B",
+        2,
+        &json!({ "decision": "propose_change",
+        "unit_price": { "amount": 6200, "currency": "BRL" }, "price_reason": "labor",
+        "production_days": 12, "days_reason": "drying_or_finishing" }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let proposed = stored(&o, "cus_01B").await?;
+    assert_eq!(proposed.status, "change_proposed");
+    assert_eq!(proposed.proposed_price.map(|p| p.amount), Some(6200));
+    assert_eq!(proposed.proposed_days, Some(12));
+    assert_eq!(proposed.agreed_price, None);
+
+    // Só o prazo: o evento leva o nome da vitrine e o prazo para responder.
+    let r = answer(
+        &o,
+        "cus_01C",
+        3,
+        &json!({ "decision": "propose_change",
+        "production_days": 15, "days_reason": "busy_schedule" }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    let r = answer(
+        &o,
+        "cus_01D",
+        4,
+        &json!({ "decision": "decline", "decline_reason": "no_schedule" }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let declined = stored(&o, "cus_01D").await?;
+    assert_eq!(
+        (declined.status.as_str(), declined.closed_reason.as_deref()),
+        ("closed", Some("declined"))
+    );
+    let calls = media.0.lock().map_err(|e| e.to_string())?.clone();
+    assert!(calls.contains(&(
+        "discard_customization_image".to_owned(),
+        json!({ "upload_id": "upl_01JEX1", "reason": "rejected" })
+    )));
+
+    let events = sink.0.lock().map_err(|e| e.to_string())?.clone();
+    let answered: Vec<&Value> = events
+        .iter()
+        .filter(|(t, _)| t == "orders.customization.answered.v1")
+        .map(|(_, d)| d)
+        .collect();
+    assert_eq!(answered.len(), 4);
+    assert_eq!(answered[0]["decision"], "approved");
+    assert_eq!(answered[1]["changed"], "price_and_days");
+    assert_eq!(answered[2]["changed"], "days");
+    assert_eq!(answered[2]["storefront_name"], "Ateliê Barro Vivo");
+    assert_eq!(answered[2]["proposed_days"], 15);
+    assert_eq!(answered[2]["estimated_days"], 7);
+    assert_eq!(answered[2]["respond_by"], "2026-12-15T12:00:00Z");
+    assert_eq!(answered[2]["account_id"], BUYER);
+    assert_eq!(answered[3]["decision"], "declined");
+    Ok(())
+}
+
+#[tokio::test]
+async fn preco_zero_negativo_ou_sem_motivo_da_422() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    let cases = [
+        json!({ "decision": "propose_change", "unit_price": { "amount": 0, "currency": "BRL" }, "price_reason": "labor" }),
+        json!({ "decision": "propose_change", "unit_price": { "amount": -100, "currency": "BRL" }, "price_reason": "labor" }),
+        json!({ "decision": "propose_change", "unit_price": { "amount": 10_000_001, "currency": "BRL" }, "price_reason": "labor" }),
+        json!({ "decision": "propose_change", "unit_price": { "amount": 6200, "currency": "BRL" } }),
+        json!({ "decision": "propose_change", "unit_price": { "amount": 6200, "currency": "BRL" }, "price_reason": "porque sim" }),
+        json!({ "decision": "propose_change", "production_days": 181, "days_reason": "quantity" }),
+        json!({ "decision": "propose_change", "production_days": 12 }),
+        json!({ "decision": "propose_change" }),
+        json!({ "decision": "approve", "unit_price": { "amount": 1, "currency": "BRL" } }),
+        json!({ "decision": "decline", "decline_reason": "me chama no zap" }),
+        json!({ "decision": "decline" }),
+        json!({ "decision": "approve", "message": "oi" }),
+        json!({ "decision": "talvez" }),
+    ];
+    for (n, case) in cases.iter().enumerate() {
+        let r = answer(
+            &o,
+            "cus_01A",
+            u8::try_from(n).map_err(|e| e.to_string())?,
+            case,
+        )
+        .await;
+        assert_eq!(r.status, 422, "{case} {}", r.body);
+    }
+    assert_eq!(stored(&o, "cus_01A").await?.status, "awaiting_artisan");
+    Ok(())
+}
+
+#[tokio::test]
+async fn duas_respostas_ao_mesmo_tempo_dao_uma_409() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    let (rec, version) = o
+        .customization("cus_01A")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?;
+    let first = o
+        .answer_customization(
+            rec.clone(),
+            version,
+            crate::customization::ArtisanResponse::Approve {},
+        )
+        .await;
+    let second = o
+        .answer_customization(
+            rec,
+            version,
+            crate::customization::ArtisanResponse::Decline {
+                decline_reason: "other".into(),
+            },
+        )
+        .await;
+    assert!(first.is_ok());
+    assert_eq!(
+        second.err().map(|p| p.code).as_deref(),
+        Some("customization-already-answered")
+    );
+    // Pela rota, a segunda resposta também dá 409.
+    let r = answer(&o, "cus_01A", 9, &json!({ "decision": "approve" })).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(body(&r)?["code"], "customization-already-answered");
+    Ok(())
+}
+
+#[tokio::test]
+async fn resposta_depois_das_72_horas_e_recusada() -> Result<(), String> {
+    let clock = Arc::new(saci_commerce_kit::clock::FixedClock::at(1_796_904_000));
+    let mut o = orders_with(Arc::new(Catalog::default()));
+    o.clock = clock.clone();
+    create(&o, request("cus_01A")).await?;
+    clock.advance(72 * 3600);
+    let r = answer(&o, "cus_01A", 1, &json!({ "decision": "approve" })).await;
+    assert_eq!(r.status, 409);
+    assert_eq!(body(&r)?["code"], "customization-unavailable");
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirar_so_antes_do_cliente_responder() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    create(&o, request("cus_01B")).await?;
+    let withdraw = |id: &str, n: u8| {
+        Request::new(
+            "POST",
+            &format!("/v1/orders/me/customization-requests/{id}/withdraw"),
+        )
+        .with_header("Idempotency-Key", &key(n))
+    };
+    // Sem proposta ainda: não há o que retirar.
+    let r = as_storefront(&o, STF, &["pedidos"], withdraw("cus_01A", 1)).await;
+    assert_eq!(r.status, 409);
+    answer(
+        &o,
+        "cus_01A",
+        2,
+        &json!({ "decision": "propose_change", "production_days": 12, "days_reason": "quantity" }),
+    )
+    .await;
+    let r = as_storefront(&o, STF, &["pedidos"], withdraw("cus_01A", 3)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let a = stored(&o, "cus_01A").await?;
+    assert_eq!(
+        (a.status.as_str(), a.closed_reason.as_deref()),
+        ("closed", Some("withdrawn"))
+    );
+    // Depois do aceite, não retira.
+    answer(&o, "cus_01B", 4, &json!({ "decision": "approve" })).await;
+    let r = as_storefront(&o, STF, &["pedidos"], withdraw("cus_01B", 5)).await;
+    assert_eq!(r.status, 409);
+    assert_eq!(body(&r)?["code"], "customization-already-answered");
+    Ok(())
+}

@@ -8,6 +8,8 @@
 //! | `GET /v1/orders/me/customization-requests` | `SELLER:pedidos` |
 //! | `GET /v1/orders/me/customization-requests/{id}` | `SELLER:pedidos` |
 //! | `GET /v1/orders/me/customization-requests/{id}/image` | `SELLER:pedidos` (só a prévia) |
+//! | `POST /v1/orders/me/customization-requests/{id}/response` | `SELLER:pedidos` |
+//! | `POST /v1/orders/me/customization-requests/{id}/withdraw` | `SELLER:pedidos` |
 //!
 //! A posse é pela conta dona ou pelo comprovante no cabeçalho
 //! `X-Customization-Claim`, nunca no endereço. Comprovante errado responde
@@ -27,7 +29,9 @@ use saci_commerce_kit::types::Page;
 use serde_json::{Value, json};
 
 use crate::api::Orders;
-use crate::customization::{CustomizationRecord, IndexEntry, OPEN_PER_ACCOUNT, status};
+use crate::customization::{
+    ArtisanResponse, CustomizationRecord, IndexEntry, OPEN_PER_ACCOUNT, status,
+};
 use crate::model::keys;
 
 /// Cabeçalho do comprovante.
@@ -119,6 +123,28 @@ impl Orders {
             ("GET", ["v1", "orders", "me", "customization-requests", id, "image"]) => {
                 self.customization_request_image(req, id).await
             }
+            (
+                "POST",
+                [
+                    "v1",
+                    "orders",
+                    "me",
+                    "customization-requests",
+                    id,
+                    "response",
+                ],
+            ) => self.storefront_write(req, id, true).await,
+            (
+                "POST",
+                [
+                    "v1",
+                    "orders",
+                    "me",
+                    "customization-requests",
+                    id,
+                    "withdraw",
+                ],
+            ) => self.storefront_write(req, id, false).await,
             _ => return None,
         };
         Some(result)
@@ -259,6 +285,34 @@ impl Orders {
         Ok(Response::ok(
             &json!({ "url": signed["url"], "expires_at": signed["expires_at"] }),
         ))
+    }
+
+    /// Resposta (`answer`) ou retirada, com `Idempotency-Key`.
+    async fn storefront_write(&self, req: &Request, id: &str, answer: bool) -> HttpResult {
+        let (_, _) = self.storefront_customization(req, id).await?;
+        let account = auth::user(req)?.to_owned();
+        let parsed = if answer {
+            let body: Value = req.json()?;
+            Some(serde_json::from_value::<ArtisanResponse>(body).map_err(|_| {
+                invalid(
+                    "decision",
+                    "Responda com approve, propose_change ou decline, só com os campos de cada um.",
+                )
+            })?)
+        } else {
+            None
+        };
+        let store = StoreIdempotency(Arc::clone(&self.store));
+        let now = self.clock.epoch();
+        idempotency::run(&store, req, &account, now, || async {
+            let (record, version) = self.storefront_customization(req, id).await?;
+            let record = match parsed {
+                Some(a) => self.answer_customization(record, version, a).await?,
+                None => self.withdraw_customization(record, version).await?,
+            };
+            Ok(Response::ok(&base_view(&record)))
+        })
+        .await
     }
 
     async fn my_customizations(&self, req: &Request) -> HttpResult {

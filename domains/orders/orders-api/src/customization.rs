@@ -57,6 +57,22 @@ pub const OPEN_PER_ACCOUNT: usize = 5;
 /// Escopo do HMAC do comprovante.
 pub const CLAIM_SCOPE: &str = "orders-customization-claim";
 
+/// Teto técnico de uma linha (preço por unidade × quantidade), em centavos:
+/// R$ 100.000,00. Os contratos não fixam o máximo da cobrança (P-35).
+pub const MAX_LINE_TOTAL: i64 = 10_000_000;
+
+/// Motivos de lista do preço novo.
+pub const PRICE_REASONS: &[&str] = &["material", "labor", "size", "image_detail"];
+/// Motivos de lista do prazo novo.
+pub const DAYS_REASONS: &[&str] = &[
+    "busy_schedule",
+    "waiting_material",
+    "drying_or_finishing",
+    "quantity",
+];
+/// Motivos de lista da recusa.
+pub const DECLINE_REASONS: &[&str] = &["cannot_make", "no_schedule", "image_unusable", "other"];
+
 /// Encerrado, o pedido fica 30 dias para consulta.
 pub const CLOSED_KEEP_SECS: u64 = 30 * 86_400;
 
@@ -319,6 +335,34 @@ pub struct IndexEntry {
     pub expires_at: String,
 }
 
+/// A resposta do artesão, só com campos fechados (sem texto livre).
+#[derive(Debug, Deserialize)]
+#[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ArtisanResponse {
+    /// Valem o preço e o prazo do anúncio guardados no pedido.
+    Approve {},
+    /// Outro preço, outro prazo ou os dois.
+    ProposeChange {
+        /// Preço por unidade.
+        #[serde(default)]
+        unit_price: Option<Money>,
+        /// Motivo do preço.
+        #[serde(default)]
+        price_reason: Option<String>,
+        /// Prazo em dias úteis.
+        #[serde(default)]
+        production_days: Option<u32>,
+        /// Motivo do prazo.
+        #[serde(default)]
+        days_reason: Option<String>,
+    },
+    /// Recusa, com o motivo de lista.
+    Decline {
+        /// Motivo.
+        decline_reason: String,
+    },
+}
+
 /// `create_customization`: esquema fechado.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,7 +468,258 @@ pub fn customization_event(
     )
 }
 
+/// `orders.customization.closed.v1`.
+///
+/// # Errors
+/// Falha ao montar o evento.
+pub fn closed_event(record: &CustomizationRecord, notify: &str) -> Result<Event, Problem> {
+    let mut data = json!({
+        "customization_id": record.id, "listing_id": record.listing_id,
+        "storefront_id": record.storefront_id,
+        "reason": record.closed_reason.as_deref().unwrap_or("customer_cancelled"),
+        "notify": notify,
+    });
+    if let Some(account) = &record.account_id {
+        data["account_id"] = json!(account);
+    }
+    customization_event("closed", record, &data)
+}
+
+/// Confere um preço por unidade: reais, acima de zero e o total da linha
+/// dentro do teto.
+fn check_price(price: &Money, quantity: u32) -> Result<(), Problem> {
+    if price.currency != "BRL" || price.amount <= 0 {
+        return Err(invalid(
+            "unit_price",
+            "Informe um preço acima de zero, em reais.",
+        ));
+    }
+    if price.amount.saturating_mul(i64::from(quantity)) > MAX_LINE_TOTAL {
+        return Err(invalid(
+            "unit_price",
+            "O total passa do máximo aceito num pagamento.",
+        ));
+    }
+    Ok(())
+}
+
 impl Orders {
+    /// Diz se a etapa atual do pedido já venceu (as rotas conferem por conta
+    /// própria, sem esperar a varredura).
+    #[must_use]
+    pub fn customization_expired(&self, record: &CustomizationRecord) -> bool {
+        time::OffsetDateTime::parse(
+            &record.expires_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .is_ok_and(|at| self.clock.now() >= at)
+    }
+
+    /// Apaga a imagem do pedido no `media`. Falha só vai ao log: a imagem
+    /// vence sozinha em `pending/` (10 dias).
+    pub async fn discard_customization_image(&self, record: &CustomizationRecord, reason: &str) {
+        let Some(upload_id) = &record.upload_id else {
+            return;
+        };
+        let result: Result<Value, Problem> = internal::call(
+            self.internal.as_ref(),
+            "media",
+            "discard_customization_image",
+            &json!({ "upload_id": upload_id, "reason": reason }),
+        )
+        .await;
+        if let Err(e) = result {
+            tracing::warn!(customization = %record.id, code = %e.code, "imagem não apagada; vence em pending/");
+        }
+    }
+
+    /// Encerra o pedido com o motivo, grava e publica `closed` (quando há a
+    /// quem avisar) e apaga a imagem.
+    ///
+    /// # Errors
+    /// `customization-already-answered` se o pedido mudou entre a leitura e a
+    /// escrita; falha do armazenamento.
+    pub async fn close_customization(
+        &self,
+        mut record: CustomizationRecord,
+        version: u64,
+        reason: &str,
+        notify: Option<&str>,
+        image_reason: &str,
+    ) -> Result<CustomizationRecord, Problem> {
+        record.status = status::CLOSED.into();
+        record.closed_reason = Some(reason.into());
+        record.updated_at = self.clock.rfc3339();
+        let mut ops = self.customization_writes(&record, Some(version))?;
+        if let Some(notify) = notify {
+            ops.push(WriteOp::Publish(closed_event(&record, notify)?));
+        }
+        match self.store.write(ops).await {
+            Ok(()) => {}
+            Err(StoreError::Conflict) => return Err(problem("customization-already-answered")),
+            Err(e) => return Err(e.into()),
+        }
+        self.discard_customization_image(&record, image_reason)
+            .await;
+        Ok(record)
+    }
+
+    /// A resposta do artesão a um pedido da vitrine.
+    ///
+    /// # Errors
+    /// `customization-already-answered` (já respondido ou duas respostas ao
+    /// mesmo tempo), `customization-unavailable` (72 h vencidas),
+    /// `validation-failed`.
+    pub async fn answer_customization(
+        &self,
+        mut record: CustomizationRecord,
+        version: u64,
+        answer: ArtisanResponse,
+    ) -> Result<CustomizationRecord, Problem> {
+        if record.status != status::AWAITING_ARTISAN {
+            return Err(problem("customization-already-answered"));
+        }
+        if self.customization_expired(&record) {
+            return Err(problem("customization-unavailable"));
+        }
+        let now = self.clock.now();
+        let respond_by = clock::rfc3339(
+            now + Duration::seconds(
+                i64::try_from(Deadlines::default().customer_secs).unwrap_or(i64::MAX),
+            ),
+        );
+        let mut data = json!({
+            "customization_id": record.id, "listing_id": record.listing_id,
+            "storefront_id": record.storefront_id,
+        });
+        if let Some(account) = &record.account_id {
+            data["account_id"] = json!(account);
+        }
+        match answer {
+            ArtisanResponse::Decline { decline_reason } => {
+                if !DECLINE_REASONS.contains(&decline_reason.as_str()) {
+                    return Err(invalid("decline_reason", "Escolha um motivo da lista."));
+                }
+                record.decline_reason = Some(decline_reason);
+                record.answered_at = Some(clock::rfc3339(now));
+                data["decision"] = json!("declined");
+                record.status = status::CLOSED.into();
+                record.closed_reason = Some("declined".into());
+                record.updated_at = clock::rfc3339(now);
+                let mut ops = self.customization_writes(&record, Some(version))?;
+                ops.push(WriteOp::Publish(customization_event(
+                    "answered", &record, &data,
+                )?));
+                self.write_answer(ops).await?;
+                self.discard_customization_image(&record, "rejected").await;
+                return Ok(record);
+            }
+            ArtisanResponse::Approve {} => {
+                record.agreed_price = Some(record.listing_price.clone());
+                record.agreed_days = Some(record.estimated_days);
+                record.status = status::APPROVED.into();
+                data["decision"] = json!("approved");
+            }
+            ArtisanResponse::ProposeChange {
+                unit_price,
+                price_reason,
+                production_days,
+                days_reason,
+            } => {
+                let price = unit_price.filter(|p| *p != record.listing_price);
+                let days = production_days.filter(|d| *d != record.estimated_days);
+                if let Some(p) = &price {
+                    check_price(p, record.quantity)?;
+                    if !price_reason
+                        .as_deref()
+                        .is_some_and(|r| PRICE_REASONS.contains(&r))
+                    {
+                        return Err(invalid("price_reason", "Escolha um motivo da lista."));
+                    }
+                }
+                if let Some(d) = days {
+                    if !(1..=180).contains(&d) {
+                        return Err(invalid("production_days", "Use de 1 a 180 dias úteis."));
+                    }
+                    if !days_reason
+                        .as_deref()
+                        .is_some_and(|r| DAYS_REASONS.contains(&r))
+                    {
+                        return Err(invalid("days_reason", "Escolha um motivo da lista."));
+                    }
+                }
+                let changed = match (&price, days) {
+                    (Some(_), Some(_)) => "price_and_days",
+                    (Some(_), None) => "price",
+                    (None, Some(_)) => "days",
+                    (None, None) => {
+                        return Err(invalid(
+                            "decision",
+                            "Proponha um preço ou um prazo diferente do anúncio, ou aceite o pedido.",
+                        ));
+                    }
+                };
+                record.price_reason = price.as_ref().and(price_reason);
+                record.days_reason = days.and(days_reason);
+                record.proposed_price = price;
+                record.proposed_days = days;
+                record.status = status::CHANGE_PROPOSED.into();
+                data["decision"] = json!("change_proposed");
+                data["changed"] = json!(changed);
+                if changed == "days" {
+                    data["storefront_name"] =
+                        json!(record.storefront_name.chars().take(80).collect::<String>());
+                    data["proposed_days"] = json!(days);
+                    data["estimated_days"] = json!(record.estimated_days);
+                    data["respond_by"] = json!(respond_by);
+                }
+            }
+        }
+        // O tempo de quem pediu (120 h) começa na resposta.
+        record.expires_at = respond_by;
+        record.answered_at = Some(clock::rfc3339(now));
+        record.updated_at = clock::rfc3339(now);
+        let mut ops = self.customization_writes(&record, Some(version))?;
+        ops.push(WriteOp::Publish(customization_event(
+            "answered", &record, &data,
+        )?));
+        self.write_answer(ops).await?;
+        Ok(record)
+    }
+
+    /// Grava uma resposta: a gravação é condicional à versão lida.
+    async fn write_answer(&self, ops: Vec<WriteOp>) -> Result<(), Problem> {
+        match self.store.write(ops).await {
+            Ok(()) => Ok(()),
+            Err(StoreError::Conflict) => Err(problem("customization-already-answered")),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// O artesão retira a proposta ainda sem resposta.
+    ///
+    /// # Errors
+    /// `customization-already-answered` depois do aceite; `invalid-state`
+    /// sem proposta.
+    pub async fn withdraw_customization(
+        &self,
+        record: CustomizationRecord,
+        version: u64,
+    ) -> Result<CustomizationRecord, Problem> {
+        match record.status.as_str() {
+            status::CHANGE_PROPOSED => {}
+            status::CLOSED if record.closed_reason.as_deref() == Some("withdrawn") => {
+                return Ok(record);
+            }
+            status::APPROVED | status::ORDERED | status::CLOSED => {
+                return Err(problem("customization-already-answered"));
+            }
+            _ => return Err(problem("invalid-state")),
+        }
+        self.close_customization(record, version, "withdrawn", Some("customer"), "rejected")
+            .await
+    }
+
     /// O comprovante de posse do pedido (`cl_<etiqueta>`).
     #[must_use]
     pub fn claim_token(&self, customization_id: &str) -> String {
