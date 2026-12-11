@@ -44,7 +44,7 @@ fn refusal(r: Rejection) -> Refusal {
 }
 
 /// SHA-256 em hexadecimal.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .fold(String::with_capacity(64), |mut s, b| {

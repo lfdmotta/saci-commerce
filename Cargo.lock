@@ -2919,6 +2919,7 @@ dependencies = [
 name = "saci-media-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "saci-commerce-kit",
  "saci-ids",
  "serde",

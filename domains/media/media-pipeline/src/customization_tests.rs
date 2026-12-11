@@ -222,3 +222,96 @@ async fn antivirus_recusa_como_infected() -> Result<(), String> {
     assert_eq!(e.quarantine.keys(), Vec::<String>::new());
     Ok(())
 }
+
+/// A versão do modelo e as medidas.
+async fn model(e: &Env, id: &str) -> Result<Value, String> {
+    e.pipeline
+        .media
+        .call(
+            "customization_image",
+            json!({ "owner_ref": OWNER, "upload_id": id }),
+        )
+        .await
+        .map_err(|p| p.code)
+}
+
+#[tokio::test]
+async fn medidas_exatas_do_traco_em_fundo_transparente() -> Result<(), String> {
+    let e = env();
+    let png = line_art();
+    let (id, _) = upload(&e, "image/png", &png, &png).await?;
+    let out = model(&e, &id).await?;
+    // 900 × 700 cabe em 1.024 px: as medidas são da própria imagem.
+    let black = (0..900u32)
+        .flat_map(|x| (0..700u32).map(move |y| (x, y)))
+        .filter(|(x, y)| (x / 3 + y / 3) % 40 == 0)
+        .count() as f64;
+    let expected = ((1.0 - black / 630_000.0) * 10_000.0).round() / 10_000.0;
+    assert_eq!(out["measures"]["transparent_fraction"], json!(expected));
+    assert_eq!(out["measures"]["border_color"], "transparent");
+    assert_eq!(out["measures"]["color_count"], 1);
+    assert_eq!(out["measures"]["single_tone"], true);
+    assert_eq!(out["qr_code"], json!({ "status": "none" }));
+    assert_eq!(
+        (out["width"].clone(), out["height"].clone()),
+        (json!(900), json!(700))
+    );
+    assert_eq!(out["production"], json!({ "width": 900, "height": 700 }));
+    assert_eq!(out["media_type"], "image/png");
+    // O hash é o da versão entregue.
+    let data = STANDARD
+        .decode(out["data_base64"].as_str().ok_or("sem dados")?)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(out["sha256"], crate::customization::sha256_hex(&data));
+    assert!(data.len() <= 1024 * 1024);
+    Ok(())
+}
+
+#[tokio::test]
+async fn medidas_de_fundo_branco_e_de_foto() -> Result<(), String> {
+    let e = env();
+    let white = png_bytes(&RgbaImage::from_fn(800, 800, |x, _| {
+        if x == 400 {
+            Rgba([0, 0, 0, 255])
+        } else {
+            Rgba([255, 255, 255, 255])
+        }
+    }));
+    let (id, _) = upload(&e, "image/png", &white, &white).await?;
+    let m = model(&e, &id).await?["measures"].clone();
+    assert_eq!(
+        m,
+        json!({ "transparent_fraction": 0.0, "border_color": "#ffffff", "color_count": 2, "single_tone": false })
+    );
+    let photo = png_bytes(&RgbaImage::from_fn(800, 800, |x, y| {
+        Rgba([(x % 256) as u8, (y % 256) as u8, ((x * y) % 256) as u8, 255])
+    }));
+    let (id, _) = upload(&e, "image/png", &photo, &photo).await?;
+    let m = model(&e, &id).await?["measures"].clone();
+    assert_eq!(m["transparent_fraction"], 0.0);
+    assert_eq!(m["border_color"], "mixed");
+    assert!(m["color_count"].as_u64().unwrap_or(0) > 1_000);
+    assert_eq!(m["single_tone"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn imagem_recusada_ou_de_outra_conversa_nao_sai() -> Result<(), String> {
+    let e = env();
+    let small = png_bytes(&RgbaImage::from_pixel(100, 100, Rgba([0, 0, 0, 255])));
+    let (id, _) = upload(&e, "image/png", &small, &small).await?;
+    assert_eq!(model(&e, &id).await.err().as_deref(), Some("invalid-state"));
+    let png = line_art();
+    let (id, _) = upload(&e, "image/png", &png, &png).await?;
+    let other = e
+        .pipeline
+        .media
+        .call(
+            "customization_image",
+            json!({ "owner_ref": "cnv_outra", "upload_id": id }),
+        )
+        .await
+        .map_err(|p| p.code);
+    assert_eq!(other.err().as_deref(), Some("not-found"));
+    Ok(())
+}

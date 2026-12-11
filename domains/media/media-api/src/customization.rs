@@ -19,6 +19,8 @@
 //! O `media` não conhece conversas: o envio guarda a dona (`owner_ref`, `cnv_`)
 //! e só responde a ela.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use saci_commerce_kit::Problem;
 use saci_commerce_kit::clock::rfc3339_epoch;
 use saci_commerce_kit::internal::{payload, reply};
@@ -200,6 +202,7 @@ impl Media {
         Some(match op {
             "create_customization_upload" => self.create_customization(body).await,
             "customization_upload_status" => self.customization_status(body).await,
+            "customization_image" => self.customization_image(body).await,
             _ => return None,
         })
     }
@@ -283,6 +286,46 @@ impl Media {
             out["qr_contact_kind"] = json!(kind);
         }
         Ok(out)
+    }
+
+    /// A versão do modelo, com as medidas e o QR Code, para o validador.
+    async fn customization_image(&self, body: Value) -> Result<Value, Problem> {
+        let r: UploadRef = payload(body)?;
+        let (record, _) = self.owned_custom(&r.owner_ref, &r.upload_id).await?;
+        let custom = record.customization.as_ref().ok_or_else(not_found)?;
+        let (Some(prefix), "ready", Some(model), Some(production), Some(sha), Some(m), Some(qr)) = (
+            custom.stage.prefix(),
+            record.status.as_str(),
+            custom.model,
+            custom.production,
+            custom.model_sha256.as_ref(),
+            custom.measures.as_ref(),
+            custom.qr_code.as_ref(),
+        ) else {
+            return Err(problem("invalid-state"));
+        };
+        let object = self
+            .private
+            .get(&object_key(prefix, &record.upload_id, "model"))
+            .await?
+            // Depois da entrega, a versão do modelo é apagada.
+            .ok_or_else(|| problem("invalid-state"))?;
+        reply(&json!({
+            "upload_id": record.upload_id,
+            "sha256": sha,
+            "media_type": "image/png",
+            "data_base64": STANDARD.encode(&object.bytes),
+            "width": model.width,
+            "height": model.height,
+            "production": production,
+            "measures": {
+                "transparent_fraction": f64::from(m.transparent_bp) / 10_000.0,
+                "border_color": m.border_color,
+                "color_count": m.color_count,
+                "single_tone": m.single_tone,
+            },
+            "qr_code": { "status": qr },
+        }))
     }
 
     /// O envio de personalização da conversa (de outra dona: 404).
