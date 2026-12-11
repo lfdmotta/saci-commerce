@@ -15,15 +15,15 @@
 //! | `sale_parties` | `notifications` | Conta de quem comprou e vitrine |
 //! | `purchase_signals` | `assistant` (história 07) | Peças das compras confirmadas da conta: só id e data |
 
+use saci_commerce_kit::business_days::Calendar;
 use saci_commerce_kit::events::{ConsumeError, Consumer, Event, data};
 use saci_commerce_kit::internal::{self, InternalHandler, payload, reply, unknown_op};
-use saci_commerce_kit::problem::{not_found, problem};
+use saci_commerce_kit::problem::{internal as internal_error, not_found, problem};
 use saci_commerce_kit::store::{Expect, Item, StoreError, StoreExt, WriteOp};
 use saci_commerce_kit::types::Money;
 use saci_commerce_kit::{BoxFut, Problem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use time::Duration;
 
 use crate::api::{Orders, sale_event};
 use crate::model::{
@@ -254,6 +254,8 @@ impl Orders {
                 .await?;
         }
         let now = self.clock.now();
+        // Dias úteis pela ANBIMA (história 08, S-31): ano fora do arquivo é erro, nunca palpite.
+        let calendar = Calendar::anbima().map_err(|e| internal_error(&e))?;
         for id in &order.sale_ids {
             let result = self
                 .transition(
@@ -261,12 +263,20 @@ impl Orders {
                     &[st::PENDING_PAYMENT],
                     st::IN_PRODUCTION,
                     |s| {
-                        // Prazo: produção + 2 dias para embalar; previsão: + o prazo da transportadora.
-                        let production = s.deadline["production_days"].as_u64().unwrap_or(0);
-                        let ship_by =
-                            now + Duration::days(i64::try_from(production).unwrap_or(0) + 2);
+                        // Prazo: produção + 2 dias úteis para embalar, contados do
+                        // dia útil seguinte ao pagamento; previsão: + o prazo da
+                        // transportadora, também em dias úteis.
+                        let production = s.deadline["production_days"]
+                            .as_u64()
+                            .and_then(|d| u32::try_from(d).ok())
+                            .unwrap_or(0);
+                        let ship_by = calendar
+                            .add_to_instant(now, production.saturating_add(2))
+                            .map_err(|e| internal_error(&e))?;
                         s.deadline["ship_by"] = json!(saci_commerce_kit::clock::rfc3339(ship_by));
-                        let eta = ship_by + Duration::days(i64::from(s.shipping.days.max));
+                        let eta = calendar
+                            .add_to_instant(ship_by, s.shipping.days.max)
+                            .map_err(|e| internal_error(&e))?;
                         s.shipping.estimated_delivery =
                             Some(saci_commerce_kit::clock::rfc3339(eta));
                         Ok(())
@@ -728,3 +738,7 @@ pub(crate) fn index_ops(sale: &SaleRecord) -> Result<Vec<WriteOp>, Problem> {
 #[cfg(test)]
 #[path = "purchase_signals_tests.rs"]
 mod purchase_signals_tests;
+
+#[cfg(test)]
+#[path = "deadline_tests.rs"]
+mod deadline_tests;

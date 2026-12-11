@@ -26,6 +26,7 @@
 //! (HTTP do API Gateway, SQS, invocação), SSM e EventBridge.
 
 pub mod auth;
+pub mod business_days;
 pub mod clock;
 pub mod cursor;
 pub mod events;
