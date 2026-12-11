@@ -1,0 +1,51 @@
+# cargo deny check (história 08, tarefa 72): avisos de segurança, licenças,
+# duplicatas e origem das dependências. Roda no CI ao lado do cargo audit.
+
+[graph]
+all-features = true
+
+[advisories]
+# Avisos do RustSec: vulnerável ou retirado reprova. Cada exceção tem motivo e
+# pendência.
+version = 2
+yanked = "deny"
+ignore = [
+  # Marvin (rsa 0.9, sem versão corrigida): o rsa só assina as URLs do
+  # CloudFront (crates/kit/src/aws/cloudfront.rs); o ataque mede o tempo de
+  # decifrar textos escolhidos, que o serviço não faz. Trocar por outra
+  # assinatura fica na P-49 da história 08.
+  { id = "RUSTSEC-2023-0071", reason = "só assinatura de URL do CloudFront; P-49 da história 08" },
+]
+
+[licenses]
+version = 2
+# Só licenças permissivas. Uma nova precisa de revisão antes de entrar aqui.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Os caixotes do próprio repositório e da saci-boiuna não são publicados.
+ignore = true
+
+[bans]
+# Versões duplicadas só avisam: vêm de dependências transitivas.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

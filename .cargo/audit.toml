@@ -1,0 +1,3 @@
+# cargo audit: as mesmas exceções do deny.toml, com o motivo lá.
+[advisories]
+ignore = ["RUSTSEC-2023-0071"]

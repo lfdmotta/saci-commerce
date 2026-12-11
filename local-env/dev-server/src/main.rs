@@ -407,6 +407,10 @@ fn authenticate(app: &App, req: &mut Request) -> Result<(), saci_commerce_kit::P
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "security_tests.rs"]
+mod security_tests;
+
 async fn dev_routes(app: &App, req: &Request, rest: &str) -> Response {
     if let Some(response) = simulations::route(app, req, rest).await {
         return response;

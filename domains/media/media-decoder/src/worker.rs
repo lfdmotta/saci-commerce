@@ -474,6 +474,37 @@ mod tests {
         Ok(())
     }
 
+    /// Tarefa 72: bomba de descompressão dentro dos tetos. Um PNG de
+    /// 4.000 × 4.000 px todo transparente tem poucos KB e vira 64 MB de pixels:
+    /// passa (cabe nos tetos), sem erro e com as versões no tamanho certo. O
+    /// que passa dos tetos é recusado pelo cabeçalho, antes de decodificar
+    /// (`sniff::tests::bomba_de_60000_px_recusada_sem_decodificar`).
+    #[test]
+    fn bomba_de_descompressao_dentro_dos_tetos() -> Result<(), String> {
+        let blank = image::RgbaImage::new(4_000, 4_000);
+        let bytes = encode(&blank).map_err(Rejection::reason)?.bytes;
+        assert!(bytes.len() < 512 * 1024, "{} bytes", bytes.len());
+        let out = process(&bytes, "image/png", &Limits::default()).map_err(Rejection::reason)?;
+        assert!(out.versions.production.width <= crate::render::PRODUCTION);
+        assert_eq!(out.versions.preview.width, crate::render::PREVIEW);
+        assert!(out.versions.model.bytes.len() <= crate::render::MODEL_MAX_BYTES);
+        Ok(())
+    }
+
+    /// O mesmo PNG com teto de pixels menor é recusado antes de decodificar.
+    #[test]
+    fn bomba_acima_do_teto_recusada() {
+        let blank = image::RgbaImage::new(4_000, 4_000);
+        let Ok(png) = encode(&blank) else {
+            return;
+        };
+        let limits = Limits {
+            max_pixels: 1_000_000,
+            ..Limits::default()
+        };
+        assert!(process(&png.bytes, "image/png", &limits).is_err());
+    }
+
     #[test]
     fn quadro_vai_e_volta() {
         let ok = process(&png(800, 600), "image/png", &Limits::default());
