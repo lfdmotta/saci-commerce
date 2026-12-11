@@ -831,9 +831,11 @@ impl Orders {
                 let days = production_days.filter(|d| *d != record.estimated_days);
                 if let Some(p) = &price {
                     check_price(p, record.quantity)?;
-                    if !price_reason
+                    // Motivo opcional (S-29), mas só da lista: texto livre
+                    // abriria um canal de contato (CA-19).
+                    if price_reason
                         .as_deref()
-                        .is_some_and(|r| PRICE_REASONS.contains(&r))
+                        .is_some_and(|r| !PRICE_REASONS.contains(&r))
                     {
                         return Err(invalid("price_reason", "Escolha um motivo da lista."));
                     }
@@ -842,9 +844,10 @@ impl Orders {
                     if !(1..=180).contains(&d) {
                         return Err(invalid("production_days", "Use de 1 a 180 dias úteis."));
                     }
-                    if !days_reason
+                    // Motivo opcional (S-31), só da lista.
+                    if days_reason
                         .as_deref()
-                        .is_some_and(|r| DAYS_REASONS.contains(&r))
+                        .is_some_and(|r| !DAYS_REASONS.contains(&r))
                     {
                         return Err(invalid("days_reason", "Escolha um motivo da lista."));
                     }

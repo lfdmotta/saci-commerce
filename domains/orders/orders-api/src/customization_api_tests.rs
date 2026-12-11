@@ -531,17 +531,16 @@ async fn as_tres_respostas_levam_a_situacao_certa() -> Result<(), String> {
 }
 
 #[tokio::test]
-async fn preco_zero_negativo_ou_sem_motivo_da_422() -> Result<(), String> {
+async fn preco_zero_negativo_ou_motivo_fora_da_lista_da_422() -> Result<(), String> {
     let o = orders_with(Arc::new(Catalog::default()));
     create(&o, request("cus_01A")).await?;
     let cases = [
         json!({ "decision": "propose_change", "unit_price": { "amount": 0, "currency": "BRL" }, "price_reason": "labor" }),
         json!({ "decision": "propose_change", "unit_price": { "amount": -100, "currency": "BRL" }, "price_reason": "labor" }),
         json!({ "decision": "propose_change", "unit_price": { "amount": 10_000_001, "currency": "BRL" }, "price_reason": "labor" }),
-        json!({ "decision": "propose_change", "unit_price": { "amount": 6200, "currency": "BRL" } }),
         json!({ "decision": "propose_change", "unit_price": { "amount": 6200, "currency": "BRL" }, "price_reason": "porque sim" }),
         json!({ "decision": "propose_change", "production_days": 181, "days_reason": "quantity" }),
-        json!({ "decision": "propose_change", "production_days": 12 }),
+        json!({ "decision": "propose_change", "production_days": 12, "days_reason": "me liga" }),
         json!({ "decision": "propose_change" }),
         json!({ "decision": "approve", "unit_price": { "amount": 1, "currency": "BRL" } }),
         json!({ "decision": "decline", "decline_reason": "me chama no zap" }),
@@ -560,6 +559,26 @@ async fn preco_zero_negativo_ou_sem_motivo_da_422() -> Result<(), String> {
         assert_eq!(r.status, 422, "{case} {}", r.body);
     }
     assert_eq!(stored(&o, "cus_01A").await?.status, "awaiting_artisan");
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposta_sem_motivo_e_aceita() -> Result<(), String> {
+    // S-29 e S-31: o motivo é opcional; a tela diz "se quiser contar".
+    let o = orders_with(Arc::new(Catalog::default()));
+    create(&o, request("cus_01A")).await?;
+    let r = answer(
+        &o,
+        "cus_01A",
+        0,
+        &json!({ "decision": "propose_change", "unit_price": { "amount": 6200, "currency": "BRL" }, "production_days": 12 }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let record = stored(&o, "cus_01A").await?;
+    assert_eq!(record.status, "change_proposed");
+    assert_eq!(record.price_reason, None);
+    assert_eq!(record.days_reason, None);
     Ok(())
 }
 
