@@ -10,6 +10,8 @@ Dois jeitos de rodar o `saci-commerce` na máquina, com **o mesmo código Rust**
 | Dados | em memória, sementes a cada início | DynamoDB do LocalStack, sementes pela função `migrate` |
 | Identidade e pagamentos | sandbox em processo (`/v1/identity`, `/v1/payments`) | sandbox nas funções (tabela `saci-local-sandbox`); tokens emitidos com `saci-devtools` |
 
+O pedido "do seu jeito" (história 08) de ponta a ponta, com a Caipora e duas contas ao mesmo tempo: `saci-sume/ferramentas/ambiente-local/ambiente-local.md`, seção 10, e `subir-ambiente-local.ps1 -Caipora` (ou `-Caipora -SemChave`, sem o Gemini).
+
 ## Interface + back-end local (servidor de desenvolvimento)
 
 ```bash
