@@ -375,3 +375,186 @@ async fn qr_de_site_passa() -> Result<(), String> {
     );
     Ok(())
 }
+
+async fn op(e: &Env, name: &str, body: Value) -> Result<Value, String> {
+    e.pipeline.media.call(name, body).await.map_err(|p| p.code)
+}
+
+fn under(e: &Env, prefix: &str) -> Vec<String> {
+    e.private
+        .keys()
+        .into_iter()
+        .filter(|k| k.starts_with(prefix))
+        .map(|k| k.rsplit('/').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn ciclo_guardar_soltar_entregar_e_apagar() -> Result<(), String> {
+    use saci_commerce_kit::events::{Event, deliver};
+    use saci_commerce_kit::objects::DevUrlSigner;
+
+    let e = env();
+    let png = line_art();
+    let (id, _) = upload(&e, "image/png", &png, &png).await?;
+    let all = ["model.png", "preview.png", "production.png"];
+    assert_eq!(under(&e, "pending/"), all);
+
+    // Guardar (compra criada), e repetir com a mesma compra.
+    let keep =
+        json!({ "upload_id": id, "customization_id": "cus_01JEX0", "order_id": "ord_01JEX5" });
+    for _ in 0..2 {
+        assert_eq!(
+            op(&e, "keep_customization_image", keep.clone()).await?,
+            json!({ "upload_id": id, "prefix": "orders" })
+        );
+    }
+    assert_eq!(under(&e, "pending/"), Vec::<String>::new());
+    assert_eq!(under(&e, "orders/"), all);
+    let other =
+        json!({ "upload_id": id, "customization_id": "cus_01JEX0", "order_id": "ord_outra" });
+    assert_eq!(
+        op(&e, "keep_customization_image", other)
+            .await
+            .err()
+            .as_deref(),
+        Some("invalid-state")
+    );
+
+    // Endereço assinado de 5 minutos.
+    let url = op(
+        &e,
+        "customization_image_url",
+        json!({ "upload_id": id, "variant": "preview" }),
+    )
+    .await?;
+    let link = url["url"].as_str().ok_or("sem url")?;
+    let path = format!("customizations/orders/{id}/preview.png");
+    assert!(link.contains(&path), "{link}");
+    let signature = link.rsplit("signature=").next().unwrap_or_default();
+    let now = 1_800_000_000;
+    let signer = DevUrlSigner::new("http://localhost:8787/dev", b"teste").with_prefix("files");
+    assert!(signer.verify(&path, now + 300, signature, now + 300));
+    assert!(
+        !signer.verify(&path, now + 300, signature, now + 301),
+        "vence em 5 minutos"
+    );
+    let original = op(
+        &e,
+        "customization_image_url",
+        json!({ "upload_id": id, "variant": "original" }),
+    )
+    .await?;
+    assert!(
+        original["url"]
+            .as_str()
+            .is_some_and(|u| u.contains("/production.png"))
+    );
+
+    // Soltar (Pix vencido): volta a pending/.
+    let release = json!({ "upload_id": id, "customization_id": "cus_01JEX0" });
+    assert_eq!(
+        op(&e, "release_customization_image", release.clone()).await?,
+        json!({ "upload_id": id, "prefix": "pending" })
+    );
+    assert_eq!(under(&e, "pending/"), all);
+    assert_eq!(
+        op(&e, "release_customization_image", release).await?["prefix"],
+        "pending"
+    );
+
+    // Guardar de novo e entregar: sem a versão do modelo.
+    op(&e, "keep_customization_image", keep).await?;
+    let delivered: Event = serde_json::from_value(json!({
+        "specversion": "1.0", "id": "evt_1", "source": "saci.orders", "type": "orders.sale.delivered.v1",
+        "time": "2026-12-10T12:00:00Z", "subject": "sal_1", "datacontenttype": "application/json",
+        "data": { "sale_id": "sal_1", "order_id": "ord_01JEX5", "storefront_id": "stf_1" }
+    }))
+    .map_err(|e| e.to_string())?;
+    let consumer = saci_media_api::customization::DeliveredCustomizations(e.pipeline.media.clone());
+    deliver(e.pipeline.media.store.as_ref(), &consumer, &delivered, now)
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(under(&e, "orders/"), Vec::<String>::new());
+    assert_eq!(under(&e, "delivered/"), ["preview.png", "production.png"]);
+    assert_eq!(
+        op(
+            &e,
+            "customization_image",
+            json!({ "owner_ref": OWNER, "upload_id": id })
+        )
+        .await
+        .err()
+        .as_deref(),
+        Some("invalid-state")
+    );
+
+    // Apagar (exclusão de conta), e repetir.
+    let discard = json!({ "upload_id": id, "reason": "privacy" });
+    assert_eq!(
+        op(&e, "discard_customization_image", discard.clone()).await?["discarded"],
+        true
+    );
+    assert_eq!(e.private.keys(), Vec::<String>::new());
+    assert_eq!(
+        op(&e, "discard_customization_image", discard).await?["discarded"],
+        false
+    );
+    assert_eq!(
+        op(
+            &e,
+            "customization_image_url",
+            json!({ "upload_id": id, "variant": "preview" })
+        )
+        .await
+        .err()
+        .as_deref(),
+        Some("not-found")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn apagar_antes_da_esteira_descarta_o_arquivo() -> Result<(), String> {
+    let e = env();
+    let png = line_art();
+    let out = op(
+        &e,
+        "create_customization_upload",
+        json!({ "owner_ref": OWNER, "content_type": "image/png",
+                "content_length": png.len(), "checksum_sha256": sha_b64(&png) }),
+    )
+    .await?;
+    let id = out["upload_id"].as_str().ok_or("sem id")?;
+    assert_eq!(
+        op(
+            &e,
+            "discard_customization_image",
+            json!({ "upload_id": id, "reason": "closed" })
+        )
+        .await?["discarded"],
+        true
+    );
+    let key = quarantine_key(id);
+    e.quarantine
+        .put(&key, png, "image/png")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        e.pipeline.process(&key, None).await.map_err(|p| p.code)?,
+        None
+    );
+    assert_eq!(e.private.keys(), Vec::<String>::new());
+    assert_eq!(e.quarantine.keys(), Vec::<String>::new());
+    // Envio que não existe: nada a apagar.
+    assert_eq!(
+        op(
+            &e,
+            "discard_customization_image",
+            json!({ "upload_id": "upl_nenhum", "reason": "rejected" })
+        )
+        .await?,
+        json!({ "upload_id": "upl_nenhum", "discarded": false })
+    );
+    Ok(())
+}

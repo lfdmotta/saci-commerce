@@ -186,6 +186,45 @@ struct CreateRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DiscardRequest {
+    upload_id: String,
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(clippy::struct_field_names, reason = "os nomes são os do contrato")]
+struct KeepRequest {
+    upload_id: String,
+    customization_id: String,
+    order_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseRequest {
+    upload_id: String,
+    customization_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UrlRequest {
+    upload_id: String,
+    variant: String,
+}
+
+/// Validade do endereço de leitura (como a etiqueta).
+pub const URL_SECS: u64 = 5 * 60;
+
+/// Índice das imagens guardadas de uma compra (para a entrega).
+#[must_use]
+pub fn order_pk(order_id: &str) -> String {
+    format!("ORD#{order_id}")
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct UploadRef {
     owner_ref: String,
     upload_id: String,
@@ -203,6 +242,10 @@ impl Media {
             "create_customization_upload" => self.create_customization(body).await,
             "customization_upload_status" => self.customization_status(body).await,
             "customization_image" => self.customization_image(body).await,
+            "discard_customization_image" => self.discard_customization(body).await,
+            "keep_customization_image" => self.keep_customization(body).await,
+            "release_customization_image" => self.release_customization(body).await,
+            "customization_image_url" => self.customization_url(body).await,
             _ => return None,
         })
     }
@@ -258,6 +301,7 @@ impl Media {
             height: None,
             rejection_reason: None,
             created_at: self.clock.rfc3339(),
+            updated_at: None,
             customization: Some(Custom::new(&body.owner_ref)),
         };
         // Envio que nunca chegou some sozinho em 1 dia.
@@ -328,6 +372,196 @@ impl Media {
         }))
     }
 
+    /// Move as versões de um prefixo para outro (`model` só se `with_model`) e
+    /// apaga as que sobram no de origem.
+    async fn move_versions(
+        &self,
+        upload_id: &str,
+        from: &str,
+        to: Option<&str>,
+        with_model: bool,
+    ) -> Result<(), Problem> {
+        for version in VERSIONS {
+            let src = object_key(from, upload_id, version);
+            if let (Some(to), true) = (to, with_model || version != "model")
+                && let Some(object) = self.private.get(&src).await?
+            {
+                self.private
+                    .put(
+                        &object_key(to, upload_id, version),
+                        object.bytes,
+                        &object.content_type,
+                    )
+                    .await?;
+            }
+            self.private.delete(&src).await?;
+        }
+        Ok(())
+    }
+
+    /// Grava o envio de volta, com o prazo do registro igual ao do prefixo.
+    fn record_op(&self, record: &UploadRecord, version: u64, ttl: u64) -> Result<WriteOp, Problem> {
+        let item = Item::new(upload_pk(&record.upload_id), "META", record)?
+            .expiring(self.clock.epoch() + ttl);
+        Ok(WriteOp::replace(item, version))
+    }
+
+    async fn discard_customization(&self, body: Value) -> Result<Value, Problem> {
+        let r: DiscardRequest = payload(body)?;
+        if !matches!(
+            r.reason.as_str(),
+            "rejected" | "closed" | "forbidden_content" | "privacy"
+        ) {
+            return Err(invalid("reason", "Motivo desconhecido."));
+        }
+        let Some((mut record, version)) = self.custom(&r.upload_id).await? else {
+            return reply(&json!({ "upload_id": r.upload_id, "discarded": false }));
+        };
+        let Some(custom) = record.customization.as_mut() else {
+            return Err(not_found());
+        };
+        if custom.stage == Stage::Discarded {
+            return reply(&json!({ "upload_id": r.upload_id, "discarded": false }));
+        }
+        if let Some(prefix) = custom.stage.prefix() {
+            self.move_versions(&r.upload_id, prefix, None, true).await?;
+        }
+        // Ainda na quarentena: a esteira vê o apagamento e descarta o arquivo.
+        let order = custom.order_id.clone();
+        // O registro guarda só a dona, o motivo e a data.
+        let owner = custom.owner_ref.clone();
+        *custom = Custom::new(&owner);
+        custom.stage = Stage::Discarded;
+        custom.discard_reason = Some(r.reason);
+        record.width = None;
+        record.height = None;
+        record.updated_at = Some(self.clock.rfc3339());
+        if let Some(order) = order {
+            self.store
+                .write(vec![WriteOp::delete(order_pk(&order), r.upload_id.clone())])
+                .await?;
+        }
+        self.store
+            .write(vec![self.record_op(&record, version, PENDING_SECS)?])
+            .await?;
+        reply(&json!({ "upload_id": r.upload_id, "discarded": true }))
+    }
+
+    async fn keep_customization(&self, body: Value) -> Result<Value, Problem> {
+        let r: KeepRequest = payload(body)?;
+        let (mut record, version) = self.custom(&r.upload_id).await?.ok_or_else(not_found)?;
+        let custom = record.customization.as_mut().ok_or_else(not_found)?;
+        match custom.stage {
+            // Repetir com a mesma compra não falha.
+            Stage::Orders | Stage::Delivered
+                if custom.order_id.as_deref() == Some(r.order_id.as_str()) =>
+            {
+                let prefix = custom.stage.prefix().unwrap_or("orders");
+                return reply(&json!({ "upload_id": r.upload_id, "prefix": prefix }));
+            }
+            Stage::Pending if record.status == "ready" => {}
+            _ => return Err(problem("invalid-state")),
+        }
+        self.move_versions(&r.upload_id, "pending", Some("orders"), true)
+            .await?;
+        custom.stage = Stage::Orders;
+        custom.customization_id = Some(r.customization_id);
+        custom.order_id = Some(r.order_id.clone());
+        record.updated_at = Some(self.clock.rfc3339());
+        self.store
+            .write(vec![
+                self.record_op(&record, version, KEEP_SECS)?,
+                WriteOp::put(
+                    Item::new(order_pk(&r.order_id), r.upload_id.clone(), &json!({}))?
+                        .expiring(self.clock.epoch() + KEEP_SECS),
+                ),
+            ])
+            .await?;
+        reply(&json!({ "upload_id": r.upload_id, "prefix": "orders" }))
+    }
+
+    async fn release_customization(&self, body: Value) -> Result<Value, Problem> {
+        let r: ReleaseRequest = payload(body)?;
+        let (mut record, version) = self.custom(&r.upload_id).await?.ok_or_else(not_found)?;
+        let custom = record.customization.as_mut().ok_or_else(not_found)?;
+        match custom.stage {
+            Stage::Pending => {
+                return reply(&json!({ "upload_id": r.upload_id, "prefix": "pending" }));
+            }
+            Stage::Orders
+                if custom.customization_id.as_deref() == Some(r.customization_id.as_str()) => {}
+            _ => return Err(not_found()),
+        }
+        self.move_versions(&r.upload_id, "orders", Some("pending"), true)
+            .await?;
+        let order = custom.order_id.take();
+        custom.stage = Stage::Pending;
+        record.updated_at = Some(self.clock.rfc3339());
+        let mut ops = vec![self.record_op(&record, version, PENDING_SECS)?];
+        if let Some(order) = order {
+            ops.push(WriteOp::delete(order_pk(&order), r.upload_id.clone()));
+        }
+        self.store.write(ops).await?;
+        reply(&json!({ "upload_id": r.upload_id, "prefix": "pending" }))
+    }
+
+    async fn customization_url(&self, body: Value) -> Result<Value, Problem> {
+        let r: UrlRequest = payload(body)?;
+        let version = match r.variant.as_str() {
+            "preview" => "preview",
+            "original" => "production",
+            _ => return Err(invalid("variant", "Use preview ou original.")),
+        };
+        let (record, _) = self.custom(&r.upload_id).await?.ok_or_else(not_found)?;
+        let prefix = record
+            .customization
+            .as_ref()
+            .and_then(|c| c.stage.prefix())
+            .ok_or_else(not_found)?;
+        let expires = self.clock.epoch() + URL_SECS;
+        let path = format!(
+            "customizations/{}",
+            object_key(prefix, &r.upload_id, version)
+        );
+        reply(&json!({
+            "url": self.files.sign(&path, expires)?,
+            "expires_at": rfc3339_epoch(expires),
+        }))
+    }
+
+    /// A venda foi entregue: as imagens da compra vão para `delivered/`, sem a
+    /// versão do modelo, e o prazo de 1.827 dias começa agora.
+    pub async fn deliver_customizations(&self, order_id: &str) -> Result<usize, Problem> {
+        let index = self
+            .store
+            .query_all(order_pk(order_id), String::new())
+            .await?;
+        let mut moved = 0;
+        for item in index {
+            let Some((mut record, version)) = self.custom(&item.sk).await? else {
+                continue;
+            };
+            let Some(custom) = record.customization.as_mut() else {
+                continue;
+            };
+            if custom.stage != Stage::Orders {
+                continue;
+            }
+            self.move_versions(&item.sk, "orders", Some("delivered"), false)
+                .await?;
+            custom.stage = Stage::Delivered;
+            record.updated_at = Some(self.clock.rfc3339());
+            self.store
+                .write(vec![
+                    self.record_op(&record, version, KEEP_SECS)?,
+                    WriteOp::delete(order_pk(order_id), item.sk.clone()),
+                ])
+                .await?;
+            moved += 1;
+        }
+        Ok(moved)
+    }
+
     /// O envio de personalização da conversa (de outra dona: 404).
     pub(crate) async fn owned_custom(
         &self,
@@ -367,6 +601,36 @@ impl Media {
         let item = Item::new(upload_pk(&record.upload_id), "META", &record)?
             .expiring(self.clock.epoch() + ttl);
         Ok(self.store.write(vec![WriteOp::put(item)]).await?)
+    }
+}
+
+/// Consumidor de `orders.sale.delivered.v1`: leva as imagens da compra para
+/// `delivered/` (S-17).
+#[derive(Debug, Clone)]
+pub struct DeliveredCustomizations(pub Media);
+
+impl saci_commerce_kit::events::Consumer for DeliveredCustomizations {
+    fn name(&self) -> &'static str {
+        "media-customization-delivered"
+    }
+
+    fn accepts(&self) -> &'static [&'static str] {
+        &["orders.sale.delivered.v1"]
+    }
+
+    fn handle<'a>(
+        &'a self,
+        event: &'a saci_commerce_kit::events::Event,
+    ) -> saci_commerce_kit::BoxFut<'a, Result<(), saci_commerce_kit::events::ConsumeError>> {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct Delivered {
+                order_id: String,
+            }
+            let e: Delivered = saci_commerce_kit::events::data(event)?;
+            self.0.deliver_customizations(&e.order_id).await?;
+            Ok(())
+        })
     }
 }
 

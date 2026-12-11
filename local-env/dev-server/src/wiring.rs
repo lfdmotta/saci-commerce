@@ -325,6 +325,9 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         Arc::new(WorkspaceProjector(sellers.clone())),
         Arc::new(ProfileCreator(customers.clone())),
         Arc::new(LabelBuyer(shipping.clone())),
+        Arc::new(saci_media_api::customization::DeliveredCustomizations(
+            media.clone(),
+        )),
         Arc::new(SaleProgress(orders.clone())),
         Arc::new(GuestOrderClaim(orders.clone())),
         Arc::new(PaymentEvents(checkout.clone())),

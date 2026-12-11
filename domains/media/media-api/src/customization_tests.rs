@@ -187,6 +187,7 @@ async fn foto_de_anuncio_nao_responde_como_personalizacao() -> Result<(), String
         height: None,
         rejection_reason: None,
         created_at: "2026-12-10T00:00:00Z".into(),
+        updated_at: None,
         customization: None,
     };
     m.finish(record).await.map_err(|p| p.code)?;

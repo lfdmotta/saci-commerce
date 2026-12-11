@@ -7,6 +7,7 @@
 //! | `pipeline` | Evento do S3 (quarentena) ou resultado do GuardDuty Malware Protection | esteira de imagens |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
 //! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
+//! | `events` | Fila de `orders.sale.delivered.v1` | imagens de personalização da compra para `delivered/` (história 08) |
 //!
 //! Variáveis: `TABLE`, `QUARANTINE_BUCKET`, `CDN_BUCKET`, `CDN_BASE_URL`,
 //! `MALWARE_SCAN` (`guardduty` ou `none`), `EVENT_BUS` (relay),
@@ -126,6 +127,17 @@ async fn run() -> Result<(), Error> {
                     Ok::<_, Error>(())
                 }
             }))
+            .await
+        }
+        "events" => {
+            let store = Arc::clone(&media.store);
+            saci_commerce_kit::aws::lambda::run_consumer(
+                store,
+                vec![Arc::new(
+                    saci_media_api::customization::DeliveredCustomizations(media),
+                )],
+                Arc::new(SystemClock),
+            )
             .await
         }
         // Exclusão de conta (história 40): identity.privacy.*.v1 → <domínio>.privacy.fulfilled.v1.

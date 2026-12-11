@@ -101,6 +101,15 @@ impl Pipeline {
         if record.status == "ready" || record.status == "rejected" {
             return Ok(None);
         }
+        // Imagem de personalização apagada antes de a esteira chegar a ela.
+        if record
+            .customization
+            .as_ref()
+            .is_some_and(|c| c.stage == saci_media_api::customization::Stage::Discarded)
+        {
+            self.quarantine.delete(key).await?;
+            return Ok(None);
+        }
         self.media.mark_scanning(&record).await?;
         if record.purpose == saci_media_api::customization::PURPOSE {
             return Ok(Some(

@@ -81,6 +81,9 @@ pub struct UploadRecord {
     pub rejection_reason: Option<String>,
     /// Criação.
     pub created_at: String,
+    /// Última mudança de guarda (imagem de personalização).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
     /// O que é só da imagem de personalização (história 08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customization: Option<customization::Custom>,
@@ -204,6 +207,7 @@ impl Media {
             height: None,
             rejection_reason: None,
             created_at: self.clock.rfc3339(),
+            updated_at: None,
             customization: None,
         };
         // Envio que nunca chegou some sozinho em 1 dia.
