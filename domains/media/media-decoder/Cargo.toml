@@ -1,0 +1,36 @@
+[package]
+name = "saci-media-decoder"
+version = "0.1.0"
+description = "Decodificação isolada da imagem de personalização (história 08, S-12 e S-21): tipo pelos bytes, dimensões pelo cabeçalho, reescrita em PNG, medidas e QR Code, num processo sem credenciais nem rede."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "saci-media-decoder"
+path = "src/main.rs"
+
+[features]
+default = []
+# Roda a cadeia na mesma thread, sem processo à parte: só para os testes de
+# quem usa o crate (a esteira). Nunca numa montagem de nuvem.
+in-process = []
+
+# Só Rust: nenhum crate com código em C na cadeia de decodificação (S-12).
+[dependencies]
+image.workspace = true
+rqrr = { version = "0.11.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+rlimit = "0.12.0"
+seccompiler = "0.5.0"
+
+[dev-dependencies]
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

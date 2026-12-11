@@ -102,6 +102,18 @@ impl MemoryObjects {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// As chaves guardadas, em ordem (testes e páginas de desenvolvimento).
+    #[must_use]
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .objects
+            .read()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        keys.sort();
+        keys
+    }
 }
 
 impl ObjectStore for MemoryObjects {

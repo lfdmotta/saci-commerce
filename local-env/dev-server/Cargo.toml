@@ -27,6 +27,7 @@ saci-customers-api.workspace = true
 saci-ids.workspace = true
 saci-media-api.workspace = true
 saci-media-pipeline.workspace = true
+saci-media-decoder.workspace = true
 saci-notifications-api.workspace = true
 saci-notifications-dispatcher.workspace = true
 saci-orders-api.workspace = true

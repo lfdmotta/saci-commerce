@@ -60,8 +60,17 @@ use tokio::net::TcpListener;
 
 use crate::wiring::App;
 
-#[tokio::main]
-async fn main() -> Result<(), String> {
+fn main() -> Result<(), String> {
+    // Chamado como worker da imagem de personalização: decodifica e sai.
+    saci_media_decoder::worker::dispatch();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(run())
+}
+
+async fn run() -> Result<(), String> {
     saci_telemetry::init("saci-commerce-dev");
     let port: u16 = saci_commerce_kit::env_or("SACI_DEV_PORT", "8787")
         .parse()
@@ -437,7 +446,13 @@ async fn dev_routes(app: &App, req: &Request, rest: &str) -> Response {
             let Some(key) = signed("files/") else {
                 return Response::problem(problem("forbidden"));
             };
-            match app.files.get(&key).await {
+            // As imagens de personalização ficam num armazenamento à parte, como
+            // o balde privado da nuvem atrás de `files./customizations/*`.
+            let found = match key.strip_prefix("customizations/") {
+                Some(rest) => app.customizations.get(rest).await,
+                None => app.files.get(&key).await,
+            };
+            match found {
                 Ok(Some(o)) => file_response(o.content_type, &o.bytes, "private, no-store"),
                 _ => Response::problem(not_found()),
             }

@@ -33,6 +33,7 @@ members = [
   "domains/checkout/checkout-saga",
   "domains/media/media-api",
   "domains/media/media-pipeline",
+  "domains/media/media-decoder",
   "domains/support/support-api",
   "domains/notifications/notifications-api",
   "domains/notifications/dispatcher",
@@ -60,6 +61,7 @@ repository = "https://github.com/saci-art/saci-commerce"
 # --- Este repositório -----------------------------------------------------------------
 saci-commerce-kit = { path = "crates/kit" }
 saci-commerce-sandbox = { path = "crates/sandbox" }
+saci-media-decoder = { path = "domains/media/media-decoder" }
 saci-catalog-api = { path = "domains/catalog/catalog-api" }
 saci-search-indexer = { path = "domains/catalog/search-indexer" }
 saci-sellers-api = { path = "domains/sellers/sellers-api" }

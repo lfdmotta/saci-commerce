@@ -22,7 +22,10 @@ use saci_commerce_sandbox::identity::IdentityHttp;
 use saci_commerce_sandbox::payments::PaymentsHttp;
 use saci_customers_api::{Customers, ProfileCreator};
 use saci_media_api::Media;
+use saci_media_decoder::Limits;
+use saci_media_decoder::worker::WorkerCommand;
 use saci_media_pipeline::Pipeline;
+use saci_media_pipeline::customization::Decoder;
 use saci_notifications_api::Notifications;
 use saci_notifications_dispatcher::{Dispatcher, InlineQueue, LogSender};
 use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
@@ -106,6 +109,8 @@ pub(crate) struct App {
     pub cdn: Arc<MemoryObjects>,
     /// `files.`.
     pub files: Arc<MemoryObjects>,
+    /// Imagens de personalização (o balde privado do `media`).
+    pub customizations: Arc<MemoryObjects>,
     /// Assinatura das URLs de desenvolvimento.
     pub dev_signer: DevUrlSigner,
     /// Papéis de vitrine (o autorizador lê daqui).
@@ -244,10 +249,13 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         clock: Arc::clone(&clock),
         secrets: vec![("sandbox".into(), carrier_secret.clone())],
     };
+    let customizations = Arc::new(MemoryObjects::new());
     let media = Media {
         store: store(&bus),
         signer: Arc::new(DevUploadSigner(dev_signer.clone().with_prefix("uploads"))),
         clock: Arc::clone(&clock),
+        private: customizations.clone(),
+        files: Arc::new(dev_signer.clone().with_prefix("files")),
     };
     let quarantine = Arc::new(MemoryObjects::new());
     let cdn = Arc::new(MemoryObjects::new());
@@ -256,6 +264,10 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         quarantine: quarantine.clone(),
         cdn: cdn.clone(),
         cdn_base_url: format!("{public_url}/dev/cdn"),
+        decoder: Decoder {
+            command: WorkerCommand::current_exe().map_err(|e| e.to_string())?,
+            limits: Limits::default(),
+        },
     };
     let orders = Orders {
         store: store(&bus),
@@ -430,6 +442,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         quarantine,
         cdn,
         files,
+        customizations,
         dev_signer,
         grants,
         guest_key,

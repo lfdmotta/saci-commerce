@@ -23,6 +23,7 @@ tracing.workspace = true
 aws_lambda_events.workspace = true
 saci-media-api = { workspace = true, features = ["aws"] }
 saci-media-pipeline = { workspace = true, features = ["aws"] }
+saci-media-decoder.workspace = true
 
 [lints]
 workspace = true
