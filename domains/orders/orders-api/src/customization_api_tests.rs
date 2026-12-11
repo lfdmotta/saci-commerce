@@ -761,3 +761,148 @@ async fn recusar_ou_desistir_encerra_e_apaga_a_imagem() -> Result<(), String> {
     assert_eq!(r.status, 409);
     Ok(())
 }
+
+#[tokio::test]
+async fn varredura_encerra_vencidos_sem_cobrar_e_apaga_a_imagem() -> Result<(), String> {
+    let clock = Arc::new(saci_commerce_kit::clock::FixedClock::at(1_796_904_000));
+    let media = Arc::new(Media::default());
+    let sink = Arc::new(crate::customization::tests::Sink::default());
+    let store = Arc::new(saci_commerce_kit::store::MemoryStore::new());
+    store.set_sink(sink.clone());
+    let mut o = orders_with_media(Arc::new(Catalog::default()), media.clone());
+    o.clock = clock.clone();
+    o.store = store;
+    for id in [
+        "cus_01ARTESAO",
+        "cus_01CLIENTE",
+        "cus_01APROVADO",
+        "cus_01EMDIA",
+    ] {
+        create(&o, request(id)).await?;
+    }
+    answer(
+        &o,
+        "cus_01CLIENTE",
+        1,
+        &json!({ "decision": "propose_change", "production_days": 12, "days_reason": "quantity" }),
+    )
+    .await;
+    answer(&o, "cus_01APROVADO", 2, &json!({ "decision": "approve" })).await;
+    assert_eq!(
+        o.sweep_customizations().await.map_err(|p| p.code)?,
+        0,
+        "nada venceu"
+    );
+
+    // 72 h: o artesão que não respondeu perde o pedido; o em dia também (72 h).
+    clock.advance(72 * 3600);
+    // Antes da varredura, a rota já recusa.
+    let r = answer(&o, "cus_01ARTESAO", 3, &json!({ "decision": "approve" })).await;
+    assert_eq!(body(&r)?["code"], "customization-unavailable");
+    assert_eq!(o.sweep_customizations().await.map_err(|p| p.code)?, 2);
+    assert_eq!(
+        stored(&o, "cus_01ARTESAO").await?.closed_reason.as_deref(),
+        Some("artisan_timeout")
+    );
+
+    // 120 h depois da resposta: quem pediu não aceitou nem comprou.
+    clock.advance(48 * 3600);
+    let r = accept(&o, "cus_01CLIENTE", 4, 0, 12).await;
+    assert_eq!(r.status, 422);
+    let rec = stored(&o, "cus_01CLIENTE").await?;
+    let r = accept(&o, "cus_01CLIENTE", 5, rec.listing_price.amount.max(1), 12).await;
+    assert_eq!(
+        body(&r)?["code"],
+        "customization-unavailable",
+        "vencido antes da varredura"
+    );
+    assert_eq!(o.sweep_customizations().await.map_err(|p| p.code)?, 2);
+    for id in ["cus_01CLIENTE", "cus_01APROVADO"] {
+        let rec = stored(&o, id).await?;
+        assert_eq!(
+            (
+                rec.status.as_str(),
+                rec.closed_reason.as_deref(),
+                rec.order_id.as_deref()
+            ),
+            ("closed", Some("customer_timeout"), None)
+        );
+    }
+    assert_eq!(
+        o.sweep_customizations().await.map_err(|p| p.code)?,
+        0,
+        "nada mais aberto"
+    );
+
+    let discards = media
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|(op, _)| op == "discard_customization_image")
+        .count();
+    assert_eq!(discards, 4);
+    let events = sink.0.lock().map_err(|e| e.to_string())?.clone();
+    let closed: Vec<(String, String)> = events
+        .iter()
+        .filter(|(t, _)| t == "orders.customization.closed.v1")
+        .map(|(_, d)| {
+            (
+                d["reason"].as_str().unwrap_or_default().to_owned(),
+                d["notify"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        closed
+            .iter()
+            .filter(|(r, n)| r == "artisan_timeout" && n == "customer")
+            .count(),
+        2
+    );
+    assert_eq!(
+        closed
+            .iter()
+            .filter(|(r, n)| r == "customer_timeout" && n == "storefront")
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn excluir_a_conta_ou_fechar_a_vitrine_encerra_os_nao_comprados() -> Result<(), String> {
+    let o = orders_with(Arc::new(Catalog::default()));
+    two(&o).await?;
+    let n = o
+        .close_customizations_of(
+            &crate::model::keys::account(BUYER),
+            "account_closed",
+            "storefront",
+        )
+        .await
+        .map_err(|p| p.code)?;
+    assert_eq!(n, 1);
+    assert_eq!(
+        stored(&o, "cus_01CONTA").await?.closed_reason.as_deref(),
+        Some("account_closed")
+    );
+    assert_eq!(
+        stored(&o, "cus_01SEMCONTA").await?.status,
+        "awaiting_artisan"
+    );
+    let n = o
+        .close_customizations_of(
+            &crate::model::keys::storefront(STF),
+            "storefront_closed",
+            "customer",
+        )
+        .await
+        .map_err(|p| p.code)?;
+    assert_eq!(n, 1, "o já encerrado não conta de novo");
+    assert_eq!(
+        stored(&o, "cus_01SEMCONTA").await?.closed_reason.as_deref(),
+        Some("storefront_closed")
+    );
+    Ok(())
+}

@@ -146,6 +146,22 @@ impl PrivacyParticipant for Orders {
     fn execute<'a>(&'a self, s: &'a PrivacySubject) -> BoxFut<'a, Result<Counts, Problem>> {
         Box::pin(async move {
             let mut counts = Counts::default();
+            // Pedidos de personalização ainda não comprados (história 08): a
+            // conta que sai e as vitrines que fecham encerram os seus.
+            self.close_customizations_of(
+                &keys::account(&s.account_id),
+                "account_closed",
+                "storefront",
+            )
+            .await?;
+            for storefront in &s.storefront_ids {
+                self.close_customizations_of(
+                    &keys::storefront(storefront),
+                    "storefront_closed",
+                    "customer",
+                )
+                .await?;
+            }
             let mut to_hold = Vec::new();
             for (index, order) in self.account_orders(&s.account_id).await? {
                 let mut invoiced_at: Option<u64> = None;

@@ -124,6 +124,48 @@ impl Deadlines {
     }
 }
 
+/// Os prazos em uso (configurados na carga, ou os padrões).
+static DEADLINES: std::sync::OnceLock<Deadlines> = std::sync::OnceLock::new();
+
+impl Deadlines {
+    /// Lê `CUSTOMIZATION_CONVERSATION_HOURS`, `CUSTOMIZATION_ARTISAN_HOURS` e
+    /// `CUSTOMIZATION_CUSTOMER_HOURS` (ausentes: os padrões) e os fixa para o
+    /// processo.
+    ///
+    /// # Errors
+    /// Valor que não é número, prazo zerado ou soma acima de 9 dias: a função
+    /// não sobe.
+    pub fn configure_from_env() -> Result<Self, String> {
+        let hours = |name: &str, default: u64| -> Result<u64, String> {
+            match std::env::var(name) {
+                Ok(v) => v
+                    .parse::<u64>()
+                    .map(|h| h.saturating_mul(3600))
+                    .map_err(|_| format!("{name} não é um número de horas")),
+                Err(_) => Ok(default),
+            }
+        };
+        let d = Self::default();
+        let loaded = Self::new(
+            hours("CUSTOMIZATION_CONVERSATION_HOURS", d.conversation_secs)?,
+            hours("CUSTOMIZATION_ARTISAN_HOURS", d.artisan_secs)?,
+            hours("CUSTOMIZATION_CUSTOMER_HOURS", d.customer_secs)?,
+        )?;
+        Ok(*DEADLINES.get_or_init(|| loaded))
+    }
+
+    /// Os prazos em uso.
+    #[must_use]
+    pub fn current() -> Self {
+        DEADLINES.get().copied().unwrap_or_default()
+    }
+
+    /// Segundos como duração.
+    fn duration(secs: u64) -> Duration {
+        Duration::seconds(i64::try_from(secs).unwrap_or(i64::MAX))
+    }
+}
+
 impl Default for Deadlines {
     /// 12 h de conversa, 72 h do artesão e 120 h de quem pediu (8,5 dias).
     fn default() -> Self {
@@ -134,6 +176,9 @@ impl Default for Deadlines {
         }
     }
 }
+
+/// Partição dos pedidos em aberto com prazo (`sk` = id), para a varredura.
+pub const OPEN_PK: &str = "OPEN_CUS";
 
 /// Chave do pedido.
 #[must_use]
@@ -601,11 +646,8 @@ impl Orders {
             return Err(problem("customization-unavailable"));
         }
         let now = self.clock.now();
-        let respond_by = clock::rfc3339(
-            now + Duration::seconds(
-                i64::try_from(Deadlines::default().customer_secs).unwrap_or(i64::MAX),
-            ),
-        );
+        let respond_by =
+            clock::rfc3339(now + Deadlines::duration(Deadlines::current().customer_secs));
         let mut data = json!({
             "customization_id": record.id, "listing_id": record.listing_id,
             "storefront_id": record.storefront_id,
@@ -806,6 +848,77 @@ impl Orders {
             .await
     }
 
+    /// A varredura (a cada 15 minutos): encerra os pedidos com o prazo vencido
+    /// (72 h do artesão, 120 h de quem pediu), apaga a imagem e avisa o outro
+    /// lado. Devolve quantos encerrou.
+    ///
+    /// # Errors
+    /// Falha do armazenamento.
+    pub async fn sweep_customizations(&self) -> Result<usize, Problem> {
+        let mut closed = 0;
+        for open in self.store.query_all(OPEN_PK.into(), String::new()).await? {
+            let Some((record, version)) = self.customization(&open.sk).await? else {
+                self.store
+                    .write(vec![WriteOp::delete(open.pk, open.sk)])
+                    .await?;
+                continue;
+            };
+            if !self.customization_expired(&record) {
+                continue;
+            }
+            let (reason, notify) = match record.status.as_str() {
+                status::AWAITING_ARTISAN => ("artisan_timeout", "customer"),
+                status::CHANGE_PROPOSED | status::APPROVED => ("customer_timeout", "storefront"),
+                _ => {
+                    self.store
+                        .write(vec![WriteOp::delete(open.pk, open.sk)])
+                        .await?;
+                    continue;
+                }
+            };
+            match self
+                .close_customization(record, version, reason, Some(notify), "closed")
+                .await
+            {
+                Ok(_) => closed += 1,
+                // Mudou no meio: a próxima rodada confere de novo.
+                Err(p) if p.code == "customization-already-answered" => {}
+                Err(p) => return Err(p),
+            }
+        }
+        Ok(closed)
+    }
+
+    /// Encerra os pedidos não comprados de uma conta ou vitrine que fecha.
+    /// Pedidos já numa compra seguem a guarda dos pedidos.
+    ///
+    /// # Errors
+    /// Falha do armazenamento.
+    pub async fn close_customizations_of(
+        &self,
+        owner_pk: &str,
+        reason: &str,
+        notify: &str,
+    ) -> Result<usize, Problem> {
+        let mut closed = 0;
+        for entry in self.store.query_all(owner_pk.into(), "CUS#".into()).await? {
+            let id = entry.sk.rsplit('#').next().unwrap_or_default();
+            let Some((record, version)) = self.customization(id).await? else {
+                continue;
+            };
+            if !matches!(
+                record.status.as_str(),
+                status::AWAITING_ARTISAN | status::CHANGE_PROPOSED | status::APPROVED
+            ) {
+                continue;
+            }
+            self.close_customization(record, version, reason, Some(notify), "privacy")
+                .await?;
+            closed += 1;
+        }
+        Ok(closed)
+    }
+
     /// O comprovante de posse do pedido (`cl_<etiqueta>`).
     #[must_use]
     pub fn claim_token(&self, customization_id: &str) -> String {
@@ -856,6 +969,19 @@ impl Orders {
             Some(v) => WriteOp::replace(item, v),
             None => WriteOp::create(item),
         }];
+        // Os pedidos com prazo correndo ficam na partição da varredura.
+        if matches!(
+            record.status.as_str(),
+            status::AWAITING_ARTISAN | status::CHANGE_PROPOSED | status::APPROVED
+        ) {
+            ops.push(WriteOp::put(Item::new(
+                OPEN_PK,
+                record.id.clone(),
+                &json!({ "expires_at": record.expires_at }),
+            )?));
+        } else {
+            ops.push(WriteOp::delete(OPEN_PK, record.id.clone()));
+        }
         let sk = index_sk(&record.created_at, &record.id);
         let entry = record.index_entry();
         let mut owners = vec![keys::storefront(&record.storefront_id)];
@@ -949,10 +1075,7 @@ impl Orders {
             return Err(problem("item-unavailable"));
         }
         let now = self.clock.now();
-        let expires = now
-            + Duration::seconds(
-                i64::try_from(Deadlines::default().artisan_secs).unwrap_or(i64::MAX),
-            );
+        let expires = now + Deadlines::duration(Deadlines::current().artisan_secs);
         let token = self.claim_token(&r.customization_id);
         let record = CustomizationRecord {
             id: r.customization_id,
