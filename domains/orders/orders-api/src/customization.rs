@@ -492,7 +492,7 @@ impl Orders {
     }
 
     /// Pedidos abertos da conta.
-    async fn open_customizations(&self, account_id: &str) -> Result<usize, Problem> {
+    pub(crate) async fn open_customizations(&self, account_id: &str) -> Result<usize, Problem> {
         let items = self
             .store
             .query_all(keys::account(account_id), "CUS#".into())
@@ -631,4 +631,4 @@ impl Orders {
 
 #[cfg(test)]
 #[path = "customization_tests.rs"]
-mod tests;
+pub(crate) mod tests;

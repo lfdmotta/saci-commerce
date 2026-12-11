@@ -12,15 +12,15 @@ use serde_json::{Value, json};
 use super::*;
 
 /// 10/12/2026, 12:00 UTC.
-pub(super) const NOW: i64 = 1_796_904_000;
-pub(super) const PANO: &str = "lst_01JEX0PANO";
-pub(super) const STF: &str = "stf_01JC7Q";
-pub(super) const BUYER: &str = "acc_01JC8Z3K4Q";
+pub(crate) const NOW: i64 = 1_796_904_000;
+pub(crate) const PANO: &str = "lst_01JEX0PANO";
+pub(crate) const STF: &str = "stf_01JC7Q";
+pub(crate) const BUYER: &str = "acc_01JC8Z3K4Q";
 
 /// Catálogo simulado: o pano de prato (personalizável, R$ 48,00, 6 em
 /// estoque), um vaso sem regras e o que mais for pedido como fora do ar.
 #[derive(Debug, Default)]
-pub(super) struct Catalog {
+pub(crate) struct Catalog {
     pub price: Mutex<i64>,
     pub calls: Mutex<Vec<String>>,
 }
@@ -61,7 +61,7 @@ impl InternalHandler for Catalog {
 
 /// Guarda os eventos publicados.
 #[derive(Debug, Default)]
-pub(super) struct Sink(pub Mutex<Vec<(String, Value)>>);
+pub(crate) struct Sink(pub Mutex<Vec<(String, Value)>>);
 
 impl saci_commerce_kit::store::EventSink for Sink {
     fn publish(&self, events: Vec<saci_commerce_kit::events::Event>) {
@@ -71,7 +71,7 @@ impl saci_commerce_kit::store::EventSink for Sink {
     }
 }
 
-pub(super) fn orders_with(catalog: Arc<Catalog>) -> Orders {
+pub(crate) fn orders_with(catalog: Arc<Catalog>) -> Orders {
     let local = Arc::new(LocalInternal::new());
     local.register("catalog", catalog);
     Orders {
@@ -82,7 +82,7 @@ pub(super) fn orders_with(catalog: Arc<Catalog>) -> Orders {
     }
 }
 
-pub(super) fn request(id: &str) -> Value {
+pub(crate) fn request(id: &str) -> Value {
     json!({
         "customization_id": id,
         "listing_id": PANO,
@@ -101,7 +101,7 @@ pub(super) fn request(id: &str) -> Value {
     })
 }
 
-pub(super) async fn create(o: &Orders, body: Value) -> Result<Value, String> {
+pub(crate) async fn create(o: &Orders, body: Value) -> Result<Value, String> {
     o.create_customization(body).await.map_err(|p| p.code)
 }
 

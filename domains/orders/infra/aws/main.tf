@@ -38,6 +38,10 @@ module "domain" {
     "GET /v1/orders/me/sales/{sale_id}"           = { access = "user", function = "api" }
     "POST /v1/orders/me/sales/{sale_id}/ready"    = { access = "user", function = "api" }
     "POST /v1/orders/me/sales/{sale_id}/shipment" = { access = "user", function = "api" }
+    # Pedido de personalização (história 08): conta ou comprovante (token opcional).
+    "GET /v1/orders/me/customizations"                        = { access = "user", function = "api" }
+    "GET /v1/orders/customizations/{customization_id}"        = { access = "mixed", function = "api" }
+    "POST /v1/orders/customizations/{customization_id}/claim" = { access = "user", function = "api" }
   }
 
   subscriptions = {

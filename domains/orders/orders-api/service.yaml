@@ -22,6 +22,16 @@ routes:
     access: SELLER:pedidos
   - route: POST /v1/orders/me/sales/{sale_id}/shipment
     access: SELLER:pedidos
+  # Pedido de personalização (história 08). A posse é a conta dona ou o
+  # comprovante em X-Customization-Claim (CLAIM), conferidos no serviço: o
+  # esquema de rotas ainda não tem o nível CLAIM, então a rota é PUB com token
+  # opcional.
+  - route: GET /v1/orders/me/customizations
+    access: USER
+  - route: GET /v1/orders/customizations/{customization_id}
+    access: PUB
+  - route: POST /v1/orders/customizations/{customization_id}/claim
+    access: USER
 data:
   stores:
     - name: saci-<env>-orders
