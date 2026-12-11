@@ -628,3 +628,44 @@ async fn compra_que_nao_se_paga_devolve_o_pedido_e_a_imagem() -> Result<(), Stri
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn o_papel_do_assistant_so_alcanca_as_operacoes_dele() -> Result<(), String> {
+    use saci_commerce_kit::internal::{InternalHandler, Restricted};
+    let o = orders_with(Arc::new(Catalog::default()));
+    approved(&o, "cus_01A").await?;
+    o.create_order(new_order("ord_1", &[line(Some("cus_01A"), 4800)])?)
+        .await
+        .map_err(|p| p.code)?;
+    let assistant = Restricted {
+        inner: Arc::new(o.clone()),
+        ops: crate::customization::ASSISTANT_OPS,
+    };
+    for op in [
+        "mark_paid",
+        "create_order",
+        "cancel",
+        "customizations_for_checkout",
+        "sale_parties",
+        "closure_blockers",
+    ] {
+        let r = assistant.call(op, json!({ "order_id": "ord_1" })).await;
+        assert_eq!(
+            r.err().map(|p| p.code).as_deref(),
+            Some("forbidden"),
+            "{op}"
+        );
+    }
+    // Nada mudou: a compra segue aguardando pagamento.
+    assert_eq!(
+        o.order("ord_1").await.map_err(|p| p.code)?.status,
+        "awaiting-payment"
+    );
+    // A operação dela passa.
+    let created = assistant
+        .call("create_customization", request("cus_01Z"))
+        .await
+        .map_err(|p| p.code)?;
+    assert_eq!(created["status"], "awaiting_artisan");
+    Ok(())
+}

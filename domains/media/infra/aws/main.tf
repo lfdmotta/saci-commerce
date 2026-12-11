@@ -223,6 +223,9 @@ module "domain" {
     privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "media-api: envio assinado e estado", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
     internal = { role = "internal", description = "Estado dos envios para catalog e sellers; guarda e URL das imagens de personalização", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
+    # História 08: a Caipora só envia, lê e apaga (Restricted); guardar, soltar e
+    # o endereço assinado ficam na media-internal, que o papel dela não invoca.
+    assistant = { role = "assistant", description = "Envio, leitura e apagamento da imagem de personalização pela Caipora", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy, invoke_principals = var.assistant_callers }
     pipeline = { role = "pipeline", description = "media-pipeline: verificação, reescrita sem EXIF, tamanhos, CDN; decodificação isolada da personalização", memory_mb = 1536 + var.decoder_memory_mb, timeout_seconds = 60, tables_write = ["main"], environment = local.env, extra_policy_json = local.pipeline_policy, reserved_concurrency = 20 }
     events   = { role = "events", description = "Imagens de personalização da compra entregue para delivered/", timeout_seconds = 30, tables_write = ["main"], environment = local.env, extra_policy_json = local.customizations_policy }
     relay    = { role = "relay", description = "Outbox das imagens para o barramento", tables_read = ["main"] }

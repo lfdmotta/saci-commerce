@@ -3,7 +3,8 @@
 //! | `SACI_FUNCTION` | Gatilho | O que roda |
 //! | --- | --- | --- |
 //! | `api` | API Gateway | `/v1/media` |
-//! | `internal` | Invocação direta | estado dos envios para `catalog` e `sellers` |
+//! | `internal` | Invocação direta | estado dos envios para `catalog` e `sellers`; guarda e endereço das imagens de personalização para `orders` |
+//! | `assistant` | Invocação direta pela Caipora | só o envio, a leitura e o apagamento da imagem de personalização ([`ASSISTANT_OPS`](saci_media_api::customization::ASSISTANT_OPS)) |
 //! | `pipeline` | Evento do S3 (quarentena) ou resultado do GuardDuty Malware Protection | esteira de imagens |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
 //! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
@@ -91,6 +92,13 @@ async fn run() -> Result<(), Error> {
     match function.as_str() {
         "api" => run_http(Arc::new(media)).await,
         "internal" => run_internal(Arc::new(media)).await,
+        "assistant" => {
+            run_internal(Arc::new(saci_commerce_kit::internal::Restricted {
+                inner: Arc::new(media),
+                ops: saci_media_api::customization::ASSISTANT_OPS,
+            }))
+            .await
+        }
         "relay" => run_relay(&config).await,
         "pipeline" => {
             let pipeline = Arc::new(Pipeline {

@@ -205,6 +205,16 @@ struct KeepRequest {
     order_id: String,
 }
 
+/// O que a função `assistant` do `media` atende (contrato `internal/media.yaml`,
+/// `callers` com `assistant`): o envio, a leitura e o apagamento. Guardar,
+/// soltar e o endereço assinado ficam com o `orders`.
+pub const ASSISTANT_OPS: &[&str] = &[
+    "create_customization_upload",
+    "customization_upload_status",
+    "customization_image",
+    "discard_customization_image",
+];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReleaseRequest {

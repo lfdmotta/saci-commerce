@@ -5,7 +5,9 @@
 //! | `api` | API Gateway | `catalog-api`: ficha, atributos, anúncios do artesão |
 //! | `search` | API Gateway | `search-indexer`: categorias, listas, busca, diretório, peças da vitrine |
 //! | `internal` | Invocação direta | estoque e leituras para `checkout`, `customers`, `sellers`, `shipping` |
-//! | `search-internal` | Invocação direta | `reindex_storefront`, `rebuild`, `search_internal` (Caipora) |
+//! | `search-internal` | Invocação direta | `reindex_storefront`, `rebuild`, `search_internal` |
+//! | `assistant` | Invocação direta pela Caipora | só `public_listings` e `listing_details` |
+//! | `search-assistant` | Invocação direta pela Caipora | só `search_internal` |
 //! | `indexer` | Fila de `catalog.listing.*` e `stock.changed` | projeção de busca |
 //! | `artisans` | Fila de `sellers.storefront.*` | perfis do diretório |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
@@ -68,18 +70,34 @@ async fn main() -> Result<(), Error> {
             run_http(Arc::new(search)).await
         }
         "internal" => run_internal(Arc::new(catalog)).await,
-        "search-internal" => {
+        "assistant" => {
+            run_internal(Arc::new(saci_commerce_kit::internal::Restricted {
+                inner: Arc::new(catalog),
+                ops: saci_catalog_api::internal::ASSISTANT_OPS,
+            }))
+            .await
+        }
+        "search-internal" | "search-assistant" => {
             let search = Search::new(
                 Arc::new(DynamoStore::from_env(&config, "SEARCH_TABLE")?),
                 Arc::clone(&clock),
                 cursors(&config).await?,
                 Duration::from_secs(30),
             );
-            run_internal(Arc::new(SearchInternal {
+            let handler = Arc::new(SearchInternal {
                 indexer: indexer()?,
                 search: Arc::new(search),
-            }))
-            .await
+            });
+            if function == "search-assistant" {
+                // A Caipora só busca: nada de reindexar.
+                run_internal(Arc::new(saci_commerce_kit::internal::Restricted {
+                    inner: handler,
+                    ops: &["search_internal"],
+                }))
+                .await
+            } else {
+                run_internal(handler).await
+            }
         }
         "indexer" => {
             run_consumer(

@@ -24,7 +24,10 @@ module "domain" {
   functions = {
     privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "orders-api: compras e vendas", tables_write = ["main"], invoke_internal = true }
-    internal = { role = "internal", description = "Pedido do checkout e leituras de vendas para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = concat(var.identity_privacy_callers, var.assistant_callers) }
+    internal = { role = "internal", description = "Pedido do checkout e leituras de vendas para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = var.identity_privacy_callers }
+    # História 08: a Caipora tem função própria, que só atende create_customization
+    # e purchase_signals (Restricted); o papel dela não invoca a orders-internal.
+    assistant = { role = "assistant", description = "Operações da Caipora: create_customization e purchase_signals", tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
     progress = { role = "progress", description = "Etiqueta, entrega e repasse por eventos", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
     relay    = { role = "relay", description = "Outbox dos pedidos para o barramento", tables_read = ["main"] }
     sweeper  = { role = "sweeper", description = "Encerra pedidos de personalização vencidos (história 08)", timeout_seconds = 120, tables_write = ["main"], invoke_internal = true }

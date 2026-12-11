@@ -77,3 +77,9 @@ variable "alarm_topic_arn" {
   type        = string
   default     = null
 }
+
+variable "assistant_callers" {
+  description = "Papéis das funções do domínio `assistant` (saci-assistant, história 08) que invocam a função `assistant` do media (envio, leitura e apagamento da imagem de personalização). Em prod, ARNs da conta do assistant. Vazio: ninguém de fora chama."
+  type        = list(string)
+  default     = []
+}

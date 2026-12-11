@@ -1,5 +1,8 @@
 //! Operações internas do catálogo (função `catalog-internal`, ADR 0004).
 //!
+//! A Caipora tem função própria (`catalog-assistant`), que só atende
+//! [`ASSISTANT_OPS`]; o papel dela não invoca a `catalog-internal`.
+//!
 //! | Operação | Quem chama | O que faz |
 //! | --- | --- | --- |
 //! | `checkout_items` | `checkout` | Preço, estoque e vitrine de cada peça (o preço nunca vem do cliente) |
@@ -20,6 +23,10 @@ use saci_commerce_kit::types::Money;
 use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// O que a função `assistant` do `catalog` atende (contrato
+/// `internal/catalog.yaml`, `callers` com `assistant`).
+pub const ASSISTANT_OPS: &[&str] = &["public_listings", "listing_details"];
 
 use crate::api::{Catalog, stock_event};
 use crate::model::{

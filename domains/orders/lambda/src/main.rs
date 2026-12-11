@@ -4,6 +4,7 @@
 //! | --- | --- | --- |
 //! | `api` | API Gateway (compras: `user`; pedido sem conta: `mixed`) | `/v1/orders` |
 //! | `internal` | Invocação direta | pedido do checkout, vendas para `shipping`, `reviews`, `sellers`, `catalog` |
+//! | `assistant` | Invocação direta pela Caipora | só `create_customization` e `purchase_signals` ([`ASSISTANT_OPS`](saci_orders_api::customization::ASSISTANT_OPS)) |
 //! | `progress` | Fila de `shipping.*`, `finance.payout.sent.v1` e `identity.account.guest_orders_claimed.v1` | etiqueta, entrega, repasse, pedidos de visitante para a conta |
 //! | `sweeper` | Regra agendada (15 minutos) | encerra pedidos de personalização vencidos (história 08) |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
@@ -46,6 +47,13 @@ async fn main() -> Result<(), Error> {
     match function.as_str() {
         "api" => run_http(Arc::new(orders)).await,
         "internal" => run_internal(Arc::new(orders)).await,
+        "assistant" => {
+            run_internal(Arc::new(saci_commerce_kit::internal::Restricted {
+                inner: Arc::new(orders),
+                ops: saci_orders_api::customization::ASSISTANT_OPS,
+            }))
+            .await
+        }
         "progress" => {
             run_consumer(
                 store,

@@ -545,6 +545,10 @@ pub fn public_items(items: &[crate::model::SaleItem], sale_number: Option<&str>)
     v
 }
 
+/// O que a função `assistant` do `orders` atende (contrato `internal/orders.yaml`,
+/// `callers: [assistant]`). Nada de `mark_paid`, `create_order` ou leitura de vendas.
+pub const ASSISTANT_OPS: &[&str] = &["create_customization", "purchase_signals"];
+
 /// `create_customization`: esquema fechado.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
