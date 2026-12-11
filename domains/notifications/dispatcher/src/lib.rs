@@ -14,6 +14,9 @@
 //! | `orders.sale.shipped.v1`, `orders.sale.delivered.v1` | quem comprou | compra |
 //! | `support.ticket.opened.v1` | a equipe com `atendimento` | chamado |
 //! | `finance.payout.sent.v1` | a pessoa responsável | financeiro |
+//! | `orders.customization.*.v1` | ver [`customization`] | pedido de personalização |
+
+pub mod customization;
 
 use std::fmt;
 use std::sync::Arc;
@@ -148,6 +151,92 @@ impl Dispatcher {
             .collect())
     }
 
+    /// Os avisos do pedido de personalização.
+    async fn customization_pushes(&self, event: &Event) -> Result<Vec<Push>, Problem> {
+        use customization::{answered_key, days_text, fill, limit_text, texts};
+        #[derive(Deserialize)]
+        struct Data {
+            customization_id: String,
+            storefront_id: String,
+            #[serde(default)]
+            account_id: Option<String>,
+            #[serde(default)]
+            respond_by: Option<String>,
+            #[serde(default)]
+            decision: Option<String>,
+            #[serde(default)]
+            changed: Option<String>,
+            #[serde(default)]
+            storefront_name: Option<String>,
+            #[serde(default)]
+            proposed_days: Option<u64>,
+            #[serde(default)]
+            estimated_days: Option<u64>,
+            #[serde(default)]
+            reason: Option<String>,
+            #[serde(default)]
+            notify: Option<String>,
+        }
+        let e: Data = data(event).map_err(|e| saci_commerce_kit::problem::internal(&e))?;
+        let t = texts();
+        let limit = e
+            .respond_by
+            .as_deref()
+            .and_then(limit_text)
+            .unwrap_or_default();
+        let prazo = e.proposed_days.map(days_text).unwrap_or_default();
+        let vitrine = e.storefront_name.clone().unwrap_or_default();
+        let vars = [
+            ("limite", limit.as_str()),
+            ("prazo", prazo.as_str()),
+            ("vitrine", vitrine.as_str()),
+        ];
+        let customer_link = format!("saci://compras/personalizacoes/{}", e.customization_id);
+        let store_link = format!("saci://painel/personalizacoes/{}", e.customization_id);
+        // (texto, para a vitrine?)
+        let target = match event.event_type.as_str() {
+            "orders.customization.requested.v1" => Some((&t.requested, true)),
+            "orders.customization.answered.v1" => answered_key(
+                e.decision.as_deref().unwrap_or_default(),
+                e.changed.as_deref(),
+                e.proposed_days,
+                e.estimated_days,
+            )
+            .and_then(|k| t.answered.get(k))
+            .map(|text| (text, false)),
+            "orders.customization.closed.v1" => {
+                let text = e.reason.as_deref().and_then(|r| t.closed.get(r));
+                match (text, e.notify.as_deref()) {
+                    (Some(text), Some("customer")) => Some((text, false)),
+                    (Some(text), Some("storefront")) => Some((text, true)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some((text, to_store)) = target else {
+            return Ok(Vec::new());
+        };
+        let title = fill(&text.title, &vars);
+        let body = fill(&text.body, &vars);
+        let mut pushes = Vec::new();
+        if to_store {
+            for a in self.team(&e.storefront_id, "pedidos").await? {
+                pushes.extend(
+                    self.pushes_for(&a, "orders", &title, &body, &store_link)
+                        .await?,
+                );
+            }
+        } else if let Some(a) = &e.account_id {
+            // Sem conta, ninguém recebe push: a resposta aparece ao abrir o app (P-14).
+            pushes.extend(
+                self.pushes_for(a, "orders", &title, &body, &customer_link)
+                    .await?,
+            );
+        }
+        Ok(pushes)
+    }
+
     async fn dispatch(&self, event: &Event) -> Result<(), Problem> {
         let mut pushes = Vec::new();
         match event.event_type.as_str() {
@@ -267,6 +356,9 @@ impl Dispatcher {
                     );
                 }
             }
+            t if t.starts_with("orders.customization.") => {
+                pushes.extend(self.customization_pushes(event).await?);
+            }
             _ => {}
         }
         if !pushes.is_empty() {
@@ -291,6 +383,9 @@ impl Consumer for Dispatcher {
             "orders.sale.delivered.v1",
             "support.ticket.opened.v1",
             "finance.payout.sent.v1",
+            "orders.customization.requested.v1",
+            "orders.customization.answered.v1",
+            "orders.customization.closed.v1",
         ]
     }
 
@@ -339,3 +434,7 @@ impl PushQueue for InlineQueue {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "customization_tests.rs"]
+mod customization_tests;

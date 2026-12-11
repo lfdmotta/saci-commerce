@@ -868,10 +868,11 @@ impl Orders {
                         json!(record.storefront_name.chars().take(80).collect::<String>());
                     data["proposed_days"] = json!(days);
                     data["estimated_days"] = json!(record.estimated_days);
-                    data["respond_by"] = json!(respond_by);
                 }
             }
         }
+        // O limite para responder (ou pagar) entra no aviso a quem pediu.
+        data["respond_by"] = json!(respond_by);
         // O tempo de quem pediu (120 h) começa na resposta.
         record.expires_at = respond_by;
         record.answered_at = Some(clock::rfc3339(now));

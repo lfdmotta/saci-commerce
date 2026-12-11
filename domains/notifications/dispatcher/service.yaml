@@ -24,6 +24,9 @@ events:
     - orders.sale.delivered.v1
     - support.ticket.opened.v1
     - finance.payout.sent.v1
+    - orders.customization.requested.v1
+    - orders.customization.answered.v1
+    - orders.customization.closed.v1
 slo:
   availability: 99.9
   latency_p99_ms: 300

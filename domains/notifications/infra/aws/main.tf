@@ -65,7 +65,7 @@ module "domain" {
     dispatcher = {
       function    = "dispatcher"
       description = "Avisos de pedidos, vendas, chamados e repasses"
-      event_types = ["checkout.order.confirmed.v1", "orders.sale.shipped.v1", "orders.sale.delivered.v1", "support.ticket.opened.v1", "finance.payout.sent.v1"]
+      event_types = ["checkout.order.confirmed.v1", "orders.sale.shipped.v1", "orders.sale.delivered.v1", "support.ticket.opened.v1", "finance.payout.sent.v1", "orders.customization.requested.v1", "orders.customization.answered.v1", "orders.customization.closed.v1"]
     }
   }
 
