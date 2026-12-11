@@ -83,7 +83,7 @@ Só de `127.0.0.1` (ou `::1`), mesmo com `SACI_DEV_BIND=0.0.0.0`. Detalhes em `s
 | `POST /dev/orders/customizations/sweep` | Rodar agora a varredura de 15 minutos |
 | `GET /dev/notifications?account=<id>` | Os últimos avisos (até 200) que sairiam para a conta, do mais novo ao mais antigo |
 | `POST /dev/orders/{id}/pix/expire` | Vencer o Pix do pedido no sandbox (com `SACI_DEV_PAYMENTS_URL`, use a rota igual do `saci-payments-dev`) |
-| `POST /dev/reset` | Apagar tudo e aplicar as sementes de novo |
+| `POST /dev/reset` | Apagar tudo e aplicar as sementes de novo; com `SACI_DEV_ASSISTANT_URL`, também o `POST /dev/reset` do `saci-assistant-dev` (conversas, rascunhos e imagens). A resposta diz `assistant`: `reset`, `failed` ou `off` |
 
 - Cada conta ganha um **aparelho virtual** (as de exemplo ao subir; as novas no primeiro pedido com sessão): os avisos passam pelo enviador do sandbox, que só os registra, e aparecem em `GET /dev/notifications`.
 - `SACI_DEV_TODAY=2026-12-24` faz `orders` e `checkout` começarem nesse dia, na hora atual: prazos em dias úteis (calendário da ANBIMA) perto de feriados. Com essa data, a postagem de 12 dias úteis de produção cai em 15/01/2027, sem contar o 25/12 e o 1º/01.

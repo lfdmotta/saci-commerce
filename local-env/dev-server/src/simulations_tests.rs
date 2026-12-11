@@ -284,6 +284,8 @@ async fn reset_apaga_tudo_e_aplica_as_sementes_de_novo() -> Result<(), String> {
 
     let (status, body) = call(&app, "POST", "reset").await?;
     assert_eq!((status, body["reset"].as_bool()), (200, Some(true)));
+    // Sem SACI_DEV_ASSISTANT_URL, a Caipora não está ligada.
+    assert_eq!(body["assistant"], "off");
     assert!(
         app.orders_api
             .customization("cus_01JSIMRESET")

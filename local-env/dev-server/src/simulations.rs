@@ -8,7 +8,7 @@
 //! | `POST /dev/orders/customizations/sweep` | Roda a varredura de 15 minutos agora |
 //! | `GET /dev/notifications?account=<id>` | Os últimos avisos (até 200) que sairiam para a conta, do mais novo ao mais antigo |
 //! | `POST /dev/orders/{id}/pix/expire` | Vence agora o Pix do pedido no sandbox (com `SACI_DEV_PAYMENTS_URL`, use a rota igual do `saci-payments-dev`) |
-//! | `POST /dev/reset` | Apaga tudo e aplica as sementes de novo |
+//! | `POST /dev/reset` | Apaga tudo e aplica as sementes de novo; com `SACI_DEV_ASSISTANT_URL`, chama o `POST /dev/reset` do `saci-assistant-dev` (conversas, rascunhos e imagens) |
 //!
 //! Todas só respondem a quem chama de `127.0.0.1` (ou `::1`), mesmo com
 //! `SACI_DEV_BIND=0.0.0.0`.
@@ -296,7 +296,22 @@ async fn reset(app: &App) -> Result<Value, Problem> {
     for account in demo_account_ids() {
         ensure_virtual_device(app, &account).await?;
     }
-    Ok(json!({ "reset": true }))
+    // A Caipora recomeça junto (S-41): sem conversas nem rascunhos com `cus_` antigos.
+    let assistant = match &app.assistant {
+        None => "off",
+        Some(a) => match a.bridge.post_json("/dev/reset", b"{}").await {
+            Ok(status) if status < 300 => "reset",
+            Ok(status) => {
+                tracing::warn!(status, "saci-assistant-dev não recomeçou");
+                "failed"
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "saci-assistant-dev não respondeu ao reset");
+                "failed"
+            }
+        },
+    };
+    Ok(json!({ "reset": true, "assistant": assistant }))
 }
 
 #[cfg(test)]
