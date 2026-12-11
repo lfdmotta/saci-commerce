@@ -247,6 +247,12 @@ const CATALOG: &[Entry] = &[
         "Este anúncio tem pedido em aberto. Conclua o pedido antes de retirar a peça.",
     ),
     (
+        "stock-changed",
+        409,
+        "O estoque mudou",
+        "O estoque mudou enquanto você editava. Confira o número atual e confirme de novo.",
+    ),
+    (
         "invalid-state",
         409,
         "Situação não permite a ação",

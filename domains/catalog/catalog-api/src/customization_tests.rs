@@ -15,8 +15,13 @@ use crate::model::{ListingRecord, keys};
 
 /// Uma peça das sementes, de uma vitrine conhecida.
 pub(crate) async fn seeded() -> Result<(Catalog, ListingRecord), String> {
+    seeded_in(Arc::new(MemoryStore::new())).await
+}
+
+/// Como [`seeded`], num armazém dado (para ver os eventos).
+pub(crate) async fn seeded_in(store: Arc<MemoryStore>) -> Result<(Catalog, ListingRecord), String> {
     let c = Catalog {
-        store: Arc::new(MemoryStore::new()),
+        store,
         clock: Arc::new(FixedClock::at(1_800_000_000)),
         internal: Arc::new(LocalInternal::new()),
         cursors: CursorSigner::new(b"teste"),
@@ -49,12 +54,15 @@ pub(crate) async fn as_seller(c: &Catalog, record: &ListingRecord, req: Request)
     .await
 }
 
-fn body(r: &Response) -> Result<Value, String> {
+pub(crate) fn body(r: &Response) -> Result<Value, String> {
     serde_json::from_str(&r.body).map_err(|e| e.to_string())
 }
 
 /// O anúncio como está, no formato de `ListingWrite`, e o `ETag`.
-async fn current(c: &Catalog, record: &ListingRecord) -> Result<(Value, String), String> {
+pub(crate) async fn current(
+    c: &Catalog,
+    record: &ListingRecord,
+) -> Result<(Value, String), String> {
     let path = format!("/v1/catalog/me/listings/{}", record.id);
     let r = as_seller(c, record, Request::new("GET", &path)).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -125,7 +133,7 @@ pub(crate) async fn save_rules(
     Ok(r.header_value("etag").ok_or("sem etag")?.to_owned())
 }
 
-async fn stored(c: &Catalog, id: &str) -> Result<ListingRecord, String> {
+pub(crate) async fn stored(c: &Catalog, id: &str) -> Result<ListingRecord, String> {
     Ok(c.store
         .load::<ListingRecord>(&keys::listing(id), keys::META)
         .await

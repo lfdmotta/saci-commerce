@@ -604,4 +604,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "customization_tests.rs"]
-mod customization_tests;
+pub(crate) mod customization_tests;

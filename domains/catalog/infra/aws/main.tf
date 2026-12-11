@@ -63,6 +63,7 @@ module "domain" {
     "DELETE /v1/catalog/me/listings/{listing_id}"      = { access = "user", function = "api" }
     "POST /v1/catalog/me/listings/{listing_id}/pause"  = { access = "user", function = "api" }
     "POST /v1/catalog/me/listings/{listing_id}/resume" = { access = "user", function = "api" }
+    "PUT /v1/catalog/me/listings/{listing_id}/stock"   = { access = "user", function = "api" }
   }
 
   subscriptions = {
