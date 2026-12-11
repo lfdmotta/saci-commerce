@@ -11,6 +11,11 @@
 //!
 //! Cada pendência leva o `ref` do pedido (ou da venda) mais antigo.
 //!
+//! **Pedidos de personalização** (história 08): os não comprados se encerram
+//! (`account_closed` ou `storefront_closed`) e a imagem é apagada; os
+//! comprados ficam com a venda, e a imagem segue a guarda legal dos pedidos
+//! (`orders/` no `media`). O índice da conta (`ACC#…/CUS#`) sai.
+//!
 //! **Execução**: o pedido e a venda ficam (valores, linhas, nota, `address_ref`)
 //! pelos prazos fiscal e do consumidor, com o `acc_` como pseudônimo. Saem o
 //! índice das compras da conta (`ACC#`) e o primeiro nome de quem comprou nas
@@ -148,12 +153,27 @@ impl PrivacyParticipant for Orders {
             let mut counts = Counts::default();
             // Pedidos de personalização ainda não comprados (história 08): a
             // conta que sai e as vitrines que fecham encerram os seus.
-            self.close_customizations_of(
-                &keys::account(&s.account_id),
-                "account_closed",
-                "storefront",
-            )
-            .await?;
+            let account_pk = keys::account(&s.account_id);
+            let closed = self
+                .close_customizations_of(&account_pk, "account_closed", "storefront")
+                .await?;
+            counts.erased += closed as u64;
+            for entry in self
+                .store
+                .query_all(account_pk.clone(), "CUS#".into())
+                .await?
+            {
+                let id = entry.sk.rsplit('#').next().unwrap_or_default();
+                // Comprado: a imagem fica com a guarda da venda.
+                if let Some((r, _)) = self.customization(id).await?
+                    && r.order_id.is_some()
+                {
+                    counts.retained += 1;
+                }
+                self.store
+                    .write(vec![WriteOp::delete(entry.pk, entry.sk)])
+                    .await?;
+            }
             for storefront in &s.storefront_ids {
                 self.close_customizations_of(
                     &keys::storefront(storefront),

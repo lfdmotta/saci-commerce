@@ -97,10 +97,21 @@ pub(crate) fn orders_with(catalog: Arc<Catalog>) -> Orders {
     orders_with_media(catalog, Arc::new(Media::default()))
 }
 
+/// O cofre do `identity` na exclusão: aceita a guarda dos endereços.
+#[derive(Debug, Default)]
+pub(crate) struct Vault;
+
+impl InternalHandler for Vault {
+    fn call<'a>(&'a self, _op: &'a str, _body: Value) -> BoxFut<'a, Result<Value, Problem>> {
+        Box::pin(async { reply(&json!({})) })
+    }
+}
+
 pub(crate) fn orders_with_media(catalog: Arc<Catalog>, media: Arc<Media>) -> Orders {
     let local = Arc::new(LocalInternal::new());
     local.register("catalog", catalog);
     local.register("media", media);
+    local.register("identity", Arc::new(Vault));
     Orders {
         store: Arc::new(MemoryStore::new()),
         internal: local,

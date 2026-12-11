@@ -85,13 +85,18 @@ variable "identity_privacy_callers" {
 }
 
 variable "privacy_exports" {
-  description = "Exportação de dados (história 41): `{ bucket, kms_key_arn, cdn_bucket, files_bucket }` do bucket da conta Identity. Nulo: sem exportação."
+  description = "Exportação de dados (história 41): `{ bucket, kms_key_arn, cdn_bucket, files_bucket, customizations_bucket, customizations_kms_key_arn }` do bucket da conta Identity. Nulo: sem exportação."
   type = object({
     bucket       = string
     kms_key_arn  = string
     cdn_bucket   = optional(string)
     cdn_base_url = optional(string, "https://cdn.saci.art.br")
     files_bucket = optional(string)
+    # História 08: imagens de personalização (bucket privado do `media`, chave
+    # própria), copiadas pelo endereço assinado de `files.`.
+    customizations_bucket      = optional(string)
+    customizations_kms_key_arn = optional(string)
+    files_base_url             = optional(string, "https://files.saci.art.br")
   })
   default = null
 }

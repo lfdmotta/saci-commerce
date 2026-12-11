@@ -345,3 +345,168 @@ async fn imagem_da_venda_so_da_dona_e_ate_90_dias_da_entrega() -> Result<(), Str
     assert_eq!(get(STF, path("preview")).await.status, 404);
     Ok(())
 }
+
+#[tokio::test]
+async fn exportacao_leva_os_pedidos_e_a_imagem_so_para_quem_pediu() -> Result<(), String> {
+    use saci_export::{FileResolver, MemorySink, ObjectRef, Section};
+    let o = orders_with(Arc::new(Catalog::default()));
+    paid_sale(&o).await?;
+    create(&o, request("cus_01C")).await?;
+    let resolvers = || {
+        vec![FileResolver::url(
+            "https://files.saci.art.br/customizations/",
+            "customizations",
+            "customizations/",
+        )]
+    };
+    let png = b"\x89PNG-teste".to_vec();
+
+    // Uma rodada só (o estado da exportação é por pedido): quem pediu também
+    // é dono da vitrine que vendeu, e as duas seções ficam em pastas próprias.
+    let sink = Arc::new(MemorySink::new());
+    sink.add_source(
+        ObjectRef {
+            bucket: "customizations".into(),
+            key: "customizations/pending/upl_01JEX1/original.png".into(),
+        },
+        png.clone(),
+    );
+    saci_commerce_kit::export::run_in_memory(
+        o,
+        "acc_01JC8Z3K4Q",
+        vec![Section::BuyerOrders, Section::SellerFinance],
+        true,
+        resolvers(),
+        sink.clone(),
+    )
+    .await
+    .map_err(|p| p.code)?;
+    let objects = sink.objects();
+    let part = |seller: bool| -> Vec<(&String, &Vec<u8>)> {
+        objects
+            .iter()
+            .filter(|(k, _)| k.contains("lojista") == seller)
+            .collect()
+    };
+    let text = |items: &[(&String, &Vec<u8>)]| {
+        items
+            .iter()
+            .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let buyer = part(false);
+    let buyer_text = text(&buyer);
+    for id in ["cus_01A", "cus_01B", "cus_01C"] {
+        assert!(buyer_text.contains(id), "{id} fora da exportação");
+    }
+    assert!(buyer_text.contains("personalizacoes"));
+    assert!(!buyer_text.contains("claim_digest"));
+    assert!(
+        buyer.iter().any(|(_, b)| *b == &png),
+        "a imagem foi copiada"
+    );
+
+    let seller = part(true);
+    let seller_text = text(&seller);
+    let keys: Vec<&String> = objects.keys().collect();
+    let compact: String = seller_text.split_whitespace().collect();
+    assert_eq!(
+        compact.matches("\"customized\":true").count(),
+        2,
+        "{keys:?} {seller_text}"
+    );
+    for leaked in [
+        "cus_",
+        "upl_",
+        "Verde",
+        "Casa da Vó",
+        "personalizacoes",
+        "acc_01JC8Z3K4Q",
+    ] {
+        assert!(
+            !seller_text.contains(leaked),
+            "{leaked} na exportação do lojista"
+        );
+    }
+    assert!(!seller.iter().any(|(_, b)| *b == &png));
+    Ok(())
+}
+
+#[tokio::test]
+async fn exclusao_encerra_os_abertos_e_guarda_os_comprados() -> Result<(), String> {
+    use saci_commerce_kit::privacy::{PrivacyParticipant, PrivacySubject};
+    let media = Arc::new(crate::customization::tests::Media::default());
+    let o =
+        crate::customization::tests::orders_with_media(Arc::new(Catalog::default()), media.clone());
+    paid_sale(&o).await?;
+    create(&o, request("cus_01C")).await?;
+    let before = media.0.lock().map(|c| c.len()).unwrap_or_default();
+    let counts = o
+        .execute(&PrivacySubject {
+            request_id: "prv_1".into(),
+            account_id: "acc_01JC8Z3K4Q".into(),
+            kind: Some("delete".into()),
+            roles: vec!["buyer".into()],
+            storefront_ids: vec![],
+        })
+        .await
+        .map_err(|p| format!("{p:?}"))?;
+    let open = o
+        .customization("cus_01C")
+        .await
+        .map_err(|p| p.code)?
+        .ok_or("sumiu")?
+        .0;
+    assert_eq!(
+        (open.status.as_str(), open.closed_reason.as_deref()),
+        ("closed", Some("account_closed"))
+    );
+    for id in ["cus_01A", "cus_01B"] {
+        let r = o
+            .customization(id)
+            .await
+            .map_err(|p| p.code)?
+            .ok_or("sumiu")?
+            .0;
+        assert_eq!(
+            r.closed_reason.as_deref(),
+            Some("paid"),
+            "{id} segue com a venda"
+        );
+    }
+    let calls: Vec<(String, Value)> = media
+        .0
+        .lock()
+        .map(|c| c[before..].to_vec())
+        .unwrap_or_default();
+    let discards: Vec<&Value> = calls
+        .iter()
+        .filter(|(op, _)| op == "discard_customization_image")
+        .map(|(_, b)| b)
+        .collect();
+    assert_eq!(
+        discards.len(),
+        1,
+        "só a imagem do pedido aberto sai: {calls:?}"
+    );
+    assert_eq!(discards[0]["reason"], "privacy");
+    assert!(counts.retained >= 2);
+    let index = o
+        .store
+        .query_all(keys::account("acc_01JC8Z3K4Q"), "CUS#".into())
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(index.is_empty(), "o índice da conta sai");
+    // A venda continua com a cópia da especificação (guarda legal).
+    let ord = o.order("ord_1").await.map_err(|p| p.code)?;
+    let (sale, _): (SaleRecord, u64) = o.sale(&ord.sale_ids[0]).await.map_err(|p| p.code)?;
+    assert_eq!(
+        sale.items
+            .iter()
+            .filter(|i| i.customization.is_some())
+            .count(),
+        2
+    );
+    Ok(())
+}

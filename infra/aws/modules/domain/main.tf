@@ -222,16 +222,35 @@ data "aws_iam_policy_document" "function" {
     }
   }
 
+  dynamic "statement" {
+    for_each = var.privacy_exports != null && each.value.role == "privacy" ? compact([try(var.privacy_exports.customizations_bucket, null)]) : []
+    content {
+      sid       = "ReadExportCustomizations"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${statement.value}/customizations/*"]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.privacy_exports != null && each.value.role == "privacy" ? compact([try(var.privacy_exports.customizations_kms_key_arn, null)]) : []
+    content {
+      sid       = "DecryptExportCustomizations"
+      actions   = ["kms:Decrypt"]
+      resources = [statement.value]
+    }
+  }
+
   source_policy_documents = each.value.extra_policy_json == null ? [] : [each.value.extra_policy_json]
 }
 
 locals {
   export_env = var.privacy_exports == null ? {} : {
-    EXPORTS_BUCKET  = var.privacy_exports.bucket
-    EXPORTS_KMS_KEY = var.privacy_exports.kms_key_arn
-    CDN_BUCKET      = coalesce(var.privacy_exports.cdn_bucket, "")
-    CDN_BASE_URL    = var.privacy_exports.cdn_base_url
-    FILES_BUCKET    = coalesce(var.privacy_exports.files_bucket, "")
+    EXPORTS_BUCKET        = var.privacy_exports.bucket
+    EXPORTS_KMS_KEY       = var.privacy_exports.kms_key_arn
+    CDN_BUCKET            = coalesce(var.privacy_exports.cdn_bucket, "")
+    CDN_BASE_URL          = var.privacy_exports.cdn_base_url
+    FILES_BUCKET          = coalesce(var.privacy_exports.files_bucket, "")
+    CUSTOMIZATIONS_BUCKET = coalesce(var.privacy_exports.customizations_bucket, "")
+    FILES_BASE_URL        = var.privacy_exports.files_base_url
   }
 }
 
