@@ -4,13 +4,14 @@
 //! | Migração | O que faz | Ambientes |
 //! | --- | --- | --- |
 //! | `0001-launch-catalog` | Categorias, atributos, perfis e peças de lançamento | `local`, `dev`, `staging` (dados fictícios) |
+//! | `0002-customization-rules` | Regras de personalização de exemplo (história 08) onde a `0001` já rodou sem elas | `local`, `dev`, `staging` (dados fictícios) |
 //!
 //! Cada migração aplicada fica registrada em `MIGRATION`/`<id>`; rodar de novo
 //! não faz nada. Em produção as vitrines de lançamento são cadastradas pela
 //! equipe da Saci (plano de ação, seção 4), não por esta semente.
 
 use saci_commerce_kit::Problem;
-use saci_commerce_kit::store::{Item, WriteOp};
+use saci_commerce_kit::store::{Item, StoreExt, WriteOp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,7 +31,7 @@ struct Launch {
 }
 
 /// Migrações conhecidas, na ordem.
-pub const MIGRATIONS: &[&str] = &["0001-launch-catalog"];
+pub const MIGRATIONS: &[&str] = &["0001-launch-catalog", "0002-customization-rules"];
 
 /// Aplica as migrações pendentes. `allow_fixtures` libera as sementes fictícias
 /// (nunca em produção).
@@ -44,7 +45,10 @@ pub async fn migrate(catalog: &Catalog, allow_fixtures: bool) -> Result<Vec<Stri
             tracing::info!(migration = id, "semente fictícia ignorada neste ambiente");
             continue;
         }
-        launch(catalog).await?;
+        match *id {
+            "0001-launch-catalog" => launch(catalog).await?,
+            _ => customization_rules(catalog).await?,
+        }
         catalog
             .store
             .write(vec![WriteOp::create(Item::new(
@@ -122,6 +126,47 @@ async fn launch(catalog: &Catalog) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Leva as regras de exemplo da semente aos ambientes onde a `0001` rodou antes
+/// delas: grava a peça que falta e põe as regras na que está sem. Não mexe em
+/// peça que já tem regras (o artesão pode ter mudado). Onde a `0001` roda
+/// agora, as peças já nascem com as regras e nada muda.
+async fn customization_rules(catalog: &Catalog) -> Result<(), Problem> {
+    let data: Launch =
+        serde_json::from_str(LAUNCH).map_err(|e| saci_commerce_kit::problem::internal(&e))?;
+    for seed in data.listings.iter().filter(|l| l.customization.is_some()) {
+        let current = catalog
+            .store
+            .load::<ListingRecord>(&keys::listing(&seed.id), keys::META)
+            .await?;
+        let (record, first) = match current {
+            None => (
+                seed.clone(),
+                WriteOp::create(Item::new(keys::listing(&seed.id), keys::META, seed)?),
+            ),
+            Some((r, _)) if r.customization.is_some() => continue,
+            Some((mut r, version)) => {
+                r.customization.clone_from(&seed.customization);
+                r.customizable = true;
+                let op =
+                    WriteOp::replace(Item::new(keys::listing(&r.id), keys::META, &r)?, version);
+                (r, op)
+            }
+        };
+        catalog
+            .store
+            .write(vec![
+                first,
+                WriteOp::put(Item::new(
+                    keys::storefront(&record.storefront_id),
+                    format!("LST#{}", record.id),
+                    &record.summary(),
+                )?),
+            ])
+            .await?;
+    }
+    Ok(())
+}
+
 /// Ids das vitrines com perfil no catálogo (para sincronizar com o `sellers`).
 pub fn storefront_ids() -> Result<Vec<String>, Problem> {
     let data: Launch =
@@ -133,3 +178,7 @@ pub fn storefront_ids() -> Result<Vec<String>, Problem> {
 pub fn launch_json() -> Result<Value, Problem> {
     serde_json::from_str(LAUNCH).map_err(|e| saci_commerce_kit::problem::internal(&e))
 }
+
+#[cfg(test)]
+#[path = "seed_tests.rs"]
+mod seed_tests;
