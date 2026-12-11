@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use time::Duration;
 
 use crate::api::Orders;
-use crate::model::keys;
+use crate::model::{OrderRecord, keys};
 
 /// Situações do pedido.
 pub mod status {
@@ -1128,6 +1128,34 @@ impl Orders {
             items.push(out);
         }
         Ok(json!({ "items": items }))
+    }
+
+    /// Passa as imagens dos pedidos usados na compra para `orders/` no `media`
+    /// (idempotente para o mesmo pedido).
+    ///
+    /// # Errors
+    /// A recusa do `media` (a compra é cancelada sem cobrança).
+    pub async fn keep_customization_images(&self, order: &OrderRecord) -> Result<(), Problem> {
+        for id in order
+            .lines
+            .iter()
+            .filter_map(|l| l.customization_id.as_deref())
+        {
+            let Some((record, _)) = self.customization(id).await? else {
+                continue;
+            };
+            let Some(upload) = &record.upload_id else {
+                continue;
+            };
+            let _: Value = internal::call(
+                self.internal.as_ref(),
+                "media",
+                "keep_customization_image",
+                &json!({ "upload_id": upload, "customization_id": id, "order_id": order.id }),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// A compra foi paga: os pedidos usados nela se encerram como `paid`, sem

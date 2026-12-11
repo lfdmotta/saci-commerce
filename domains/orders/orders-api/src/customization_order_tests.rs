@@ -510,3 +510,29 @@ async fn exclusao_encerra_os_abertos_e_guarda_os_comprados() -> Result<(), Strin
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_compra_guarda_a_imagem_antes_da_cobranca() -> Result<(), String> {
+    let media = Arc::new(crate::customization::tests::Media::default());
+    let o =
+        crate::customization::tests::orders_with_media(Arc::new(Catalog::default()), media.clone());
+    approved(&o, "cus_01A").await?;
+    o.create_order(new_order("ord_1", &[line(Some("cus_01A"), 4800)])?)
+        .await
+        .map_err(|p| p.code)?;
+    let keeps: Vec<Value> = media
+        .0
+        .lock()
+        .map(|c| {
+            c.iter()
+                .filter(|(op, _)| op == "keep_customization_image")
+                .map(|(_, b)| b.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        keeps,
+        [json!({ "upload_id": "upl_01JEX1", "customization_id": "cus_01A", "order_id": "ord_1" })]
+    );
+    Ok(())
+}

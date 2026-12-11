@@ -290,6 +290,9 @@ impl Orders {
             }
             Err(e) => return Err(e.into()),
         }
+        // Antes da cobrança, a imagem passa à guarda do pedido (DT-7): a falha
+        // volta ao `checkout`, que cancela a compra sem cobrar.
+        self.keep_customization_images(&order).await?;
         self.order_view(&self.order(&order.id).await?).await
     }
 

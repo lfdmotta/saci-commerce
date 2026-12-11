@@ -8,13 +8,20 @@
 //! A saga, com compensação em cada passo:
 //!
 //! ```text
-//! preço e estoque (catalog) → frete (shipping) → total confere com `expected_total`?
+//! preço e estoque (catalog) → linhas personalizadas (orders, `customizations_for_checkout`)
+//!   → frete (shipping) → total confere com `expected_total`?
 //!   → endereço e comprador no cofre (identity) → reserva do estoque (catalog, escrita condicional)
-//!   → pedido e vendas (orders) → cobrança (payments, com split por vitrine)
+//!   → pedido e vendas (orders; a imagem da peça personalizada passa à guarda do pedido)
+//!   → cobrança (payments, com split por vitrine)
 //!       cartão aprovado → pedido pago, reserva confirmada, `checkout.order.confirmed.v1`
 //!       cartão recusado → solta a reserva, cancela o pedido, `checkout.order.abandoned.v1`, 402
 //!       Pix             → aguardando até 30 min (`payments.pix.paid/expired.v1`)
 //! ```
+//!
+//! O preço nunca vem do cliente: a linha comum usa o do anúncio; a
+//! personalizada (história 08), o combinado com o artesão, conferido no
+//! `orders`. Cada linha tem chave própria (`listing_id` + `cus_`), e o total e
+//! a divisão por vitrine somam o preço **de cada linha**.
 //!
 //! O preço nunca vem do cliente. Nenhum dado pessoal crítico fica no estado da
 //! saga (D9): CPF e endereço vão para o cofre antes, e a saga guarda só as
@@ -96,6 +103,50 @@ pub struct ItemRequest {
     pub listing_id: String,
     /// Quantidade.
     pub quantity: u32,
+    /// Pedido de personalização aprovado (história 08).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customization: Option<CustomizationRef>,
+}
+
+/// O pedido de personalização e o comprovante de posse.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomizationRef {
+    /// `cus_`.
+    pub id: String,
+    /// Comprovante (`cl_`).
+    pub claim_token: String,
+}
+
+impl ItemRequest {
+    /// A peça e a quantidade, sem a personalização: o que `catalog`,
+    /// `shipping` e os eventos recebem.
+    fn plain(&self) -> Value {
+        json!({ "listing_id": self.listing_id, "quantity": self.quantity })
+    }
+}
+
+/// As peças sem personalização, somadas por anúncio (a reserva de estoque).
+fn by_listing(items: &[ItemRequest]) -> Vec<Value> {
+    let mut sum: BTreeMap<&str, u32> = BTreeMap::new();
+    for i in items {
+        *sum.entry(&i.listing_id).or_default() += i.quantity;
+    }
+    sum.into_iter()
+        .map(|(l, q)| json!({ "listing_id": l, "quantity": q }))
+        .collect()
+}
+
+fn plain(items: &[ItemRequest]) -> Vec<Value> {
+    items.iter().map(ItemRequest::plain).collect()
+}
+
+/// O que o `orders` devolve de cada linha personalizada.
+#[derive(Debug, Clone, Deserialize)]
+struct AgreedItem {
+    customization_id: String,
+    unit_price: Money,
+    production_days: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,6 +315,18 @@ impl Checkout {
                 "Cartão salvo só com conta.",
             ));
         }
+        let mut seen = std::collections::BTreeSet::new();
+        if body
+            .items
+            .iter()
+            .filter_map(|i| i.customization.as_ref())
+            .any(|c| !c.id.starts_with("cus_") || c.claim_token.is_empty() || !seen.insert(&c.id))
+        {
+            return Err(invalid(
+                "items",
+                "Cada pedido de personalização entra uma vez só na compra.",
+            ));
+        }
         if !body.expected_total.is_valid() {
             return Err(invalid("expected_total", "Informe o total em centavos."));
         }
@@ -306,7 +369,7 @@ impl Checkout {
             client,
             "catalog",
             "checkout_items",
-            &json!({ "items": body.items }),
+            &json!({ "items": plain(&body.items) }),
         )
         .await?;
         if let Some(gone) = catalog.items.iter().find(|i| !i.available) {
@@ -320,6 +383,20 @@ impl Checkout {
             };
             return Err(problem("item-unavailable").with_message(message));
         }
+
+        // 1b. Linhas personalizadas: aceite, prazo, comprovante e uso único, no
+        //     `orders`, antes de qualquer reserva ou cobrança.
+        let agreed = self.agreed_items(account.as_deref(), &body.items).await?;
+        // O preço e o prazo de cada linha (o combinado vale na personalizada).
+        let line_price = |r: &ItemRequest, c: &CatalogItem| -> (Money, u32) {
+            r.customization
+                .as_ref()
+                .and_then(|cus| agreed.iter().find(|a| a.customization_id == cus.id))
+                .map_or_else(
+                    || (c.unit_price.clone(), c.production_days),
+                    |a| (a.unit_price.clone(), a.production_days),
+                )
+        };
 
         // 2. Frete por vitrine (um pacote por vitrine).
         let mut by_store: BTreeMap<String, Vec<&ItemRequest>> = BTreeMap::new();
@@ -342,7 +419,7 @@ impl Checkout {
             client,
             "shipping",
             "quote",
-            &json!({ "postal_code": postal_code, "storefronts": by_store.iter().map(|(s, items)| json!({ "artisan_id": s, "items": items })).collect::<Vec<_>>() }),
+            &json!({ "postal_code": postal_code, "storefronts": by_store.iter().map(|(s, items)| json!({ "artisan_id": s, "items": items.iter().map(|i| i.plain()).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
         )
         .await?;
 
@@ -351,7 +428,7 @@ impl Checkout {
             .items
             .iter()
             .zip(&catalog.items)
-            .map(|(r, c)| c.unit_price.amount * i64::from(r.quantity))
+            .map(|(r, c)| line_price(r, c).0.amount * i64::from(r.quantity))
             .sum();
         let freight: i64 = quotes.items.iter().map(|q| q.price.amount).sum();
         let total = subtotal + freight;
@@ -421,7 +498,7 @@ impl Checkout {
             client,
             "catalog",
             "reserve",
-            &json!({ "order_id": order_id, "items": body.items, "ttl_secs": RESERVATION_TTL_SECS }),
+            &json!({ "order_id": order_id, "items": by_listing(&body.items), "ttl_secs": RESERVATION_TTL_SECS }),
         )
         .await
         {
@@ -435,11 +512,16 @@ impl Checkout {
             .iter()
             .zip(&catalog.items)
             .map(|(r, c)| {
-                json!({
+                let (price, days) = line_price(r, c);
+                let mut line = json!({
                     "listing_id": c.listing_id, "title": c.title, "storefront_id": c.storefront_id,
-                    "storefront_name": c.storefront_name, "quantity": r.quantity, "unit_price": c.unit_price,
-                    "photo_url": c.cover_url, "production_days": c.production_days,
-                })
+                    "storefront_name": c.storefront_name, "quantity": r.quantity, "unit_price": price,
+                    "photo_url": c.cover_url, "production_days": days,
+                });
+                if let Some(cus) = &r.customization {
+                    line["customization_id"] = json!(cus.id);
+                }
+                line
             })
             .collect();
         let shipping: Vec<Value> = quotes
@@ -487,20 +569,17 @@ impl Checkout {
         // (no `saci-identity`, que é quem tem o contato). Quem não tem conta
         // acompanha o pedido por esse contato.
 
-        // 7. Cobrança, com split por vitrine.
+        // 7. Cobrança, com split por vitrine: o preço de cada linha (a mesma
+        //    peça pode vir comum e personalizada, a preços diferentes).
+        let mut pieces_by_store: BTreeMap<&str, i64> = BTreeMap::new();
+        for (r, c) in body.items.iter().zip(&catalog.items) {
+            *pieces_by_store.entry(&c.storefront_id).or_default() +=
+                line_price(r, c).0.amount * i64::from(r.quantity);
+        }
         let splits: Vec<Value> = by_store
-            .iter()
-            .map(|(s, items)| {
-                let pieces: i64 = items
-                    .iter()
-                    .map(|r| {
-                        catalog
-                            .items
-                            .iter()
-                            .find(|c| c.listing_id == r.listing_id)
-                            .map_or(0, |c| c.unit_price.amount * i64::from(r.quantity))
-                    })
-                    .sum();
+            .keys()
+            .map(|s| {
+                let pieces = pieces_by_store.get(s.as_str()).copied().unwrap_or(0);
                 let freight = quotes
                     .items
                     .iter()
@@ -563,6 +642,44 @@ impl Checkout {
         Ok(Response::json(201, &response))
     }
 
+    /// Confere as linhas personalizadas no `orders` e devolve o combinado.
+    async fn agreed_items(
+        &self,
+        account: Option<&str>,
+        items: &[ItemRequest],
+    ) -> Result<Vec<AgreedItem>, Problem> {
+        let asked: Vec<Value> = items
+            .iter()
+            .filter_map(|i| {
+                i.customization.as_ref().map(|c| {
+                    json!({ "customization_id": c.id, "claim_token": c.claim_token, "listing_id": i.listing_id, "quantity": i.quantity })
+                })
+            })
+            .collect();
+        if asked.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[derive(Deserialize)]
+        struct Agreed {
+            items: Vec<AgreedItem>,
+        }
+        let mut body = json!({ "items": asked });
+        if let Some(a) = account {
+            body["account_id"] = json!(a);
+        }
+        let agreed: Agreed = internal::call(
+            self.internal.as_ref(),
+            "orders",
+            "customizations_for_checkout",
+            &body,
+        )
+        .await?;
+        if agreed.items.len() != asked.len() {
+            return Err(problem("customization-unavailable"));
+        }
+        Ok(agreed.items)
+    }
+
     async fn guest_token(&self, order_id: &str) -> Result<String, Problem> {
         let now = self.clock.epoch();
         let claims = json!({
@@ -614,7 +731,7 @@ impl Checkout {
         )
         .await?;
         saga.state = "confirmed".into();
-        let mut data = json!({ "order_id": saga.order_id, "storefront_ids": saga.storefront_ids, "items": saga.items });
+        let mut data = json!({ "order_id": saga.order_id, "storefront_ids": saga.storefront_ids, "items": plain(&saga.items) });
         if let Some(a) = &saga.account_id {
             data["account_id"] = json!(a);
         }
@@ -657,7 +774,7 @@ impl Checkout {
             "checkout",
             "checkout.order.abandoned.v1",
             &saga.order_id,
-            &json!({ "order_id": saga.order_id, "items": saga.items, "reason": reason }),
+            &json!({ "order_id": saga.order_id, "items": plain(&saga.items), "reason": reason }),
         )?;
         self.save(saga, Some(event)).await
     }
@@ -829,3 +946,7 @@ mod privacy {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "checkout_tests.rs"]
+mod tests;
