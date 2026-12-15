@@ -48,6 +48,7 @@ async fn support() -> Result<Support, String> {
         internal: Arc::new(LocalInternal::new()),
         clock: Arc::new(FixedClock::at(1_800_000_000)),
         cursors: CursorSigner::new(b"teste"),
+        rules: Arc::new(crate::rules::RuleStore::embedded().map_err(|e| e.to_string())?),
     };
     s.open(ticket("tkt_sale", true), vec![message()])
         .await

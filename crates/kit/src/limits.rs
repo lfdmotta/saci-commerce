@@ -54,6 +54,26 @@ pub async fn hit(
     Err(problem("rate-limited"))
 }
 
+/// Só confere se `scope` já chegou a `max` na janela, sem contar. Para limites em
+/// que só o erro conta: conferir antes, e [`hit`] quando errar.
+pub async fn check(
+    store: &dyn DocumentStore,
+    scope: &str,
+    window_secs: u64,
+    max: u32,
+    now: u64,
+    code: &str,
+) -> Result<(), Problem> {
+    let window = now / window_secs.max(1);
+    let current = store
+        .get(&format!("LIMIT#{scope}"), &window.to_string())
+        .await?;
+    match current {
+        Some(item) if item.parse::<Counter>()?.count >= max => Err(problem(code)),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +104,10 @@ mod tests {
         )
         .await;
         assert_eq!(refused.map_err(|p| p.code), Err("attempts-exceeded".into()));
+        let full = check(&store, "acc_1:identity", 86_400, 3, 100, "x").await;
+        assert!(full.is_err());
+        check(&store, "acc_1:identity", 86_400, 4, 100, "x").await?;
+        check(&store, "acc_3:identity", 86_400, 3, 100, "x").await?;
         hit(
             &store,
             "acc_2:identity",

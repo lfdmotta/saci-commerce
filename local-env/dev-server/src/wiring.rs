@@ -34,6 +34,9 @@ use saci_search_indexer::{Indexer, Search, SearchInternal};
 use saci_sellers_api::{Sellers, WorkspaceProjector};
 use saci_shipping_api::carrier::{TableCarrier, TableDirectory};
 use saci_shipping_api::{LabelBuyer, Shipping};
+use saci_support_api::cases::execution::ClosedReturns;
+use saci_support_api::cases::messages::CaseConversations;
+use saci_support_api::rules::RuleStore;
 use saci_support_api::{Handoffs, Support};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -318,17 +321,28 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
             &registry,
         ),
         internal: internal.clone(),
-        clock: orders_clock,
+        clock: orders_clock.clone(),
         guest_signer: guest_key.clone(),
         guest_issuer: GUEST_ISSUER.into(),
         guest_audience: GUEST_AUDIENCE.into(),
         guest_ttl_secs: 86_400,
     };
+    // O atendimento anda no relógio dos pedidos: os prazos contam da entrega.
+    // As regras são lidas do disco e relidas quando o arquivo muda.
+    let rules_file = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../domains/support/config/regras.yaml"
+    ));
     let support = Support {
-        store: store(&bus, &registry),
+        store: registered(
+            MemoryStore::new().with_clock(orders_clock.clone()),
+            &bus,
+            &registry,
+        ),
         internal: internal.clone(),
-        clock: Arc::clone(&clock),
+        clock: orders_clock.clone(),
         cursors: cursors.clone(),
+        rules: Arc::new(RuleStore::watching(rules_file).map_err(|e| e.to_string())?),
     };
     let notifications_store = store(&bus, &registry);
     let notices = Notices::default();
@@ -376,6 +390,8 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         Arc::new(PaymentEvents(checkout.clone())),
         Arc::new(CancelledOrders(checkout.clone())),
         Arc::new(Handoffs(support.clone())),
+        Arc::new(CaseConversations(support.clone())),
+        Arc::new(ClosedReturns(support.clone())),
         Arc::new(dispatcher),
         // Exclusão de conta (história 40): cada domínio cumpre a sua parte.
         Arc::new(saci_catalog_api::closure::StorefrontClosure(
