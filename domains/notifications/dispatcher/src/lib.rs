@@ -15,7 +15,9 @@
 //! | `support.ticket.opened.v1` | a equipe com `atendimento` | chamado |
 //! | `finance.payout.sent.v1` | a pessoa responsável | financeiro |
 //! | `orders.customization.*.v1` | ver [`customization`] | pedido de personalização |
+//! | `support.case.*.v1`, `orders.sale.due_soon.v1` | ver [`cases`] | atendimento; vendas |
 
+pub mod cases;
 pub mod customization;
 
 use std::fmt;
@@ -359,6 +361,10 @@ impl Dispatcher {
             t if t.starts_with("orders.customization.") => {
                 pushes.extend(self.customization_pushes(event).await?);
             }
+            "support.case.resolved.v1" | "support.case.updated.v1" => {
+                pushes.extend(self.case_pushes(event).await?);
+            }
+            "orders.sale.due_soon.v1" => pushes.extend(self.due_soon_pushes(event).await?),
             _ => {}
         }
         if !pushes.is_empty() {
@@ -386,6 +392,9 @@ impl Consumer for Dispatcher {
             "orders.customization.requested.v1",
             "orders.customization.answered.v1",
             "orders.customization.closed.v1",
+            "support.case.resolved.v1",
+            "support.case.updated.v1",
+            "orders.sale.due_soon.v1",
         ]
     }
 
