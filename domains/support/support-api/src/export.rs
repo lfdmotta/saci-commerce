@@ -4,6 +4,9 @@
 //! vitrine (índice `ACC#<conta>`, da história 40), com o resumo da Caipora e
 //! as mensagens como guardadas (os textos de quem compra já são mascarados).
 //! As conversas com a Caipora não ficam guardadas e não entram (decisão R7).
+//!
+//! Os atendimentos (história 09) saem em `atendimentos`, com linha do tempo,
+//! mensagens, comprovantes e fotos.
 
 use saci_commerce_kit::export::{ExportContext, PrivacyExporter, redacted, sink_problem};
 use saci_commerce_kit::store::{DocumentStore, StoreExt};
@@ -42,7 +45,10 @@ impl Support {
             .await
             .map_err(sink_problem)?;
         }
-        Ok(vec![w.finish().await.map_err(sink_problem)?])
+        Ok(vec![
+            w.finish().await.map_err(sink_problem)?,
+            self.export_cases(ctx).await?,
+        ])
     }
 }
 
@@ -118,6 +124,7 @@ mod tests {
             internal: Arc::new(LocalInternal::new()),
             clock: Arc::new(FixedClock::at(1_800_000_000)),
             cursors: CursorSigner::new(b"teste"),
+            rules: Arc::new(crate::rules::RuleStore::embedded().map_err(|e| e.to_string())?),
         };
         let sink = Arc::new(MemorySink::new());
         let counts = run_in_memory(
