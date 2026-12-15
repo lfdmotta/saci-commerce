@@ -723,6 +723,12 @@ impl Checkout {
             &json!({ "order_id": saga.order_id }),
         )
         .await?;
+        if paid["order"]["status"] == "cancelled" {
+            // Cancelado no atendimento enquanto o pagamento entrava (história 09):
+            // o abandono solta a peça e faz o `payments` devolver o valor.
+            self.abandon(saga, "payment-failed", true).await?;
+            return Ok(paid["order"].clone());
+        }
         let _: Value = internal::call(
             client,
             "catalog",
@@ -826,7 +832,11 @@ impl Checkout {
                 match charge["status"].as_str() {
                     Some("paid" | "authorized") => {
                         order = self.confirm(&mut saga).await?;
-                        state = "paid".into();
+                        state = if saga.state == "abandoned" {
+                            "cancelled".into()
+                        } else {
+                            "paid".into()
+                        };
                     }
                     Some("expired" | "failed") => {
                         self.abandon(&mut saga, "pix-expired", true).await?;
@@ -914,6 +924,41 @@ impl Consumer for PaymentEvents {
                 _ => self.0.abandon(&mut saga, "payment-failed", true).await,
             };
             result.map_err(ConsumeError::from)
+        })
+    }
+}
+
+/// Consumidor de `orders.sale.cancelled.v1` (história 09, S-19): o pedido ainda
+/// não pago foi cancelado no atendimento. A compra segue o caminho do abandono,
+/// que solta a reserva e cancela o Pix no meio de pagamento.
+#[derive(Debug, Clone)]
+pub struct CancelledOrders(pub Checkout);
+
+impl Consumer for CancelledOrders {
+    fn name(&self) -> &'static str {
+        "checkout-cancelled"
+    }
+
+    fn accepts(&self) -> &'static [&'static str] {
+        &["orders.sale.cancelled.v1"]
+    }
+
+    fn handle<'a>(&'a self, event: &'a Event) -> BoxFut<'a, Result<(), ConsumeError>> {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct Cancelled {
+                order_id: String,
+            }
+            let e: Cancelled = data(event)?;
+            match self.0.saga(&e.order_id).await? {
+                // Compra já confirmada: o estorno é do `orders`.
+                Some(mut saga) if saga.state == "awaiting_payment" => self
+                    .0
+                    .abandon(&mut saga, "payment-failed", true)
+                    .await
+                    .map_err(ConsumeError::from),
+                _ => Ok(()),
+            }
         })
     }
 }

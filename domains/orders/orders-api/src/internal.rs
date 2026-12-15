@@ -13,6 +13,8 @@
 //! | `sale_summary` | `shipping` | Vitrine, situação e rastreio de uma venda |
 //! | `sale_for_label` | `shipping` | Remetente e destinatário da etiqueta (só em `awaiting_shipment`) |
 //! | `sale_parties` | `notifications` | Conta de quem comprou e vitrine |
+//! | `support_orders` | `assistant`, `support` (história 09) | Pedidos de uma pessoa, sem endereço ([`crate::support_orders`]) |
+//! | `cancel_sale`, `open_return`, `close_return`, `refund_sale`, `create_replacement` | `support` (história 09) | O que o atendimento faz na venda ([`crate::returns`], [`crate::replacement`]) |
 //! | `purchase_signals` | `assistant` (história 07) | Peças das compras confirmadas da conta: só id e data |
 
 use saci_commerce_kit::business_days::Calendar;
@@ -213,6 +215,11 @@ impl Orders {
                 address_fixture: None,
                 invoice: Some(json!({ "required": false })),
                 return_info: None,
+                returns: Vec::new(),
+                refunded: 0,
+                production_started_at: None,
+                production_started_by: None,
+                replacement_of: None,
                 ticket_protocol: None,
                 history: Vec::new(),
             });
@@ -344,10 +351,10 @@ impl Orders {
                     None,
                 )
                 .await;
-            if let Err(e) = result
-                && e.code != "invalid-state"
-            {
-                return Err(e);
+            match result {
+                Ok(sale) => self.schedule_ship_reminder(&sale).await?,
+                Err(e) if e.code == "invalid-state" => {}
+                Err(e) => return Err(e),
             }
         }
         let used: Vec<String> = order
@@ -461,6 +468,12 @@ impl Orders {
         }
         Ok(out)
     }
+}
+
+/// Lê o pedido de uma operação do atendimento. Campo a mais é recusado.
+fn request<T: serde::de::DeserializeOwned>(body: Value) -> Result<T, Problem> {
+    serde_json::from_value(body)
+        .map_err(|e| saci_commerce_kit::problem::invalid("body", &format!("Pedido inválido: {e}")))
 }
 
 impl InternalHandler for Orders {
@@ -609,6 +622,13 @@ impl InternalHandler for Orders {
                     let order = self.order(&payload::<OrderRef>(body)?.order_id).await?;
                     reply(&json!({ "account_id": order.account_id, "sale_ids": order.sale_ids }))
                 }
+                // Atendimento (história 09).
+                "support_orders" => self.support_orders(&request(body)?).await,
+                "cancel_sale" => self.cancel_sale(&request(body)?).await,
+                "open_return" => self.open_return(&request(body)?).await,
+                "close_return" => self.close_return(&request(body)?).await,
+                "refund_sale" => self.refund_sale(&request(body)?).await,
+                "create_replacement" => self.create_replacement(&request(body)?).await,
                 // Exclusão de conta (história 40): ver o módulo privacy.
                 "closure_blockers" => reply(&self.closure_blockers(payload(body)?).await?),
                 _ => Err(unknown_op("orders", op)),

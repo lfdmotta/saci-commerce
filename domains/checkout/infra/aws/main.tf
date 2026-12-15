@@ -122,8 +122,8 @@ module "domain" {
     }
     payments = {
       function    = "payments"
-      description = "Resultado das cobranças"
-      event_types = ["payments.pix.paid.v1", "payments.charge.authorized.v1", "payments.pix.expired.v1", "payments.charge.failed.v1"]
+      description = "Resultado das cobranças e pedido cancelado no atendimento"
+      event_types = ["payments.pix.paid.v1", "payments.charge.authorized.v1", "payments.pix.expired.v1", "payments.charge.failed.v1", "orders.sale.cancelled.v1"]
     }
   }
 

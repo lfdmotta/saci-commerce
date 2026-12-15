@@ -131,7 +131,10 @@ impl Orders {
                         refs.push(r.to_owned());
                     }
                     sale_ids.push(id.to_owned());
-                    sales.push(redacted(sale, &["address_fixture"]));
+                    sales.push(redacted(
+                        sale,
+                        &["address_fixture", "production_started_by"],
+                    ));
                 }
             }
             if let Some(r) = order["address_ref"].as_str() {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use saci_carrier_webhooks::CarrierWebhooks;
 use saci_catalog_api::Catalog;
-use saci_checkout_saga::{Checkout, PaymentEvents};
+use saci_checkout_saga::{CancelledOrders, Checkout, PaymentEvents};
 use saci_commerce_kit::clock::{Clock, SystemClock};
 use saci_commerce_kit::cursor::CursorSigner;
 use saci_commerce_kit::events::{Consumer, Event, deliver};
@@ -28,7 +28,7 @@ use saci_media_pipeline::Pipeline;
 use saci_media_pipeline::customization::Decoder;
 use saci_notifications_api::Notifications;
 use saci_notifications_dispatcher::{Dispatcher, InlineQueue};
-use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
+use saci_orders_api::{GuestOrderClaim, Orders, ReturnProgress, SaleProgress};
 use saci_reviews_api::Reviews;
 use saci_search_indexer::{Indexer, Search, SearchInternal};
 use saci_sellers_api::{Sellers, WorkspaceProjector};
@@ -371,8 +371,10 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
             media.clone(),
         )),
         Arc::new(SaleProgress(orders.clone())),
+        Arc::new(ReturnProgress(orders.clone())),
         Arc::new(GuestOrderClaim(orders.clone())),
         Arc::new(PaymentEvents(checkout.clone())),
+        Arc::new(CancelledOrders(checkout.clone())),
         Arc::new(Handoffs(support.clone())),
         Arc::new(dispatcher),
         // Exclusão de conta (história 40): cada domínio cumpre a sua parte.

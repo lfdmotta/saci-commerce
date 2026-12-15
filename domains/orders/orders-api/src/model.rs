@@ -11,6 +11,9 @@
 //! | `STF#<vitrine>` | `SAL#<venda>` | [`SaleIndex`]: situação e prazo, para grupos e contagens do painel |
 //! | `LST#<anúncio>` | `SAL#<venda>` | venda em aberto com a peça (impede retirar o anúncio) |
 //! | `SEQ` | `ORDER` | número legível do próximo pedido |
+//! | `RES#<resolução>` | `META` | resolução do atendimento em curso ou feita ([`crate::returns`], história 09) |
+//! | `RETDUE` | `<prazo>#<venda>` | devolução esperando a postagem |
+//! | `SHIPDUE` | `<aviso>#<venda>` | lembrete ao artesão antes do prazo de envio |
 //!
 //! A proposta (5.8, 3.1) prevê Aurora PostgreSQL para relatórios; o ADR 0006
 //! explica por que o começo usa a mesma porta de documentos e quando trocar.
@@ -250,6 +253,22 @@ pub struct SaleRecord {
     /// Devolução.
     #[serde(default, rename = "return", skip_serializing_if = "Option::is_none")]
     pub return_info: Option<Value>,
+    /// As devoluções da venda, a atual por último (história 09). A parte que a
+    /// vitrine vê é copiada em `return`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returns: Vec<ReturnRecord>,
+    /// Quanto já foi estornado, em centavos (inclui o estorno em andamento).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub refunded: i64,
+    /// Quando a vitrine marcou o início da produção.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_started_at: Option<String>,
+    /// Conta de quem marcou.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_started_by: Option<String>,
+    /// Venda original, quando esta é a reposição dela (preço zero).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_of: Option<String>,
     /// Chamado ligado.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_protocol: Option<String>,
@@ -257,7 +276,141 @@ pub struct SaleRecord {
     pub history: Vec<Value>,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // assinatura pedida pelo serde
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Uma peça escolhida para devolver ou repor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnItem {
+    /// Anúncio.
+    pub listing_id: String,
+    /// Quantidade.
+    pub quantity: u32,
+}
+
+/// Remessa de volta combinada no aceite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnShipment {
+    /// Valor do estorno.
+    pub amount: Money,
+    /// `saci` ou `artisan`.
+    pub paid_by: String,
+    /// Dias corridos para postar.
+    pub post_within_days: u32,
+    /// `posted` ou `received`.
+    pub refund_trigger: String,
+}
+
+/// Situação de uma devolução.
+pub mod return_status {
+    /// Só retém o repasse.
+    pub const DISPUTED: &str = "disputed";
+    /// Esperando a postagem.
+    pub const AWAITING_POST: &str = "awaiting_post";
+    /// Postada.
+    pub const POSTED: &str = "posted";
+    /// Recebida pela vitrine.
+    pub const RECEIVED: &str = "received";
+    /// Encerrada.
+    pub const CLOSED: &str = "closed";
+}
+
+/// Uma devolução da venda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReturnRecord {
+    /// Id (`ret_`).
+    pub id: String,
+    /// Atendimento.
+    pub case_id: String,
+    /// Resoluções que já agiram aqui (a repetição devolve o mesmo estado).
+    pub resolutions: Vec<String>,
+    /// `withdrawal`, `complaint` ou `billing`.
+    pub kind: String,
+    /// Motivo de lista.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Peças.
+    pub items: Vec<ReturnItem>,
+    /// Fotos (`upl_`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// [`return_status`].
+    pub status: String,
+    /// Situação da venda antes da devolução.
+    pub previous_status: String,
+    /// Remessa de volta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipment: Option<ReturnShipment>,
+    /// Todas as peças da venda.
+    #[serde(default)]
+    pub whole: bool,
+    /// Rastreio da volta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking_code: Option<String>,
+    /// Prazo de postagem em vigor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_by: Option<String>,
+    /// O primeiro prazo venceu e corre o segundo, igual.
+    #[serde(default)]
+    pub second_term: bool,
+    /// Situação do estorno da remessa: `requested`, `pending` ou `completed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_status: Option<String>,
+    /// Desfecho.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// Abertura.
+    pub opened_at: String,
+    /// Encerramento.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+}
+
+impl ReturnRecord {
+    /// Ainda não encerrada.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.status != return_status::CLOSED
+    }
+}
+
 impl SaleRecord {
+    /// O que foi pago pela venda: peças e frete.
+    #[must_use]
+    pub fn paid(&self) -> i64 {
+        self.items_total().amount + self.shipping.price.amount
+    }
+
+    /// A devolução aberta, se há.
+    #[must_use]
+    pub fn open_return(&self) -> Option<&ReturnRecord> {
+        self.returns.last().filter(|r| r.is_open())
+    }
+
+    /// Alguma peça personalizada.
+    #[must_use]
+    pub fn customized(&self) -> bool {
+        self.items.iter().any(|i| i.customization.is_some())
+    }
+
+    /// Ainda dá para cancelar (S-19): antes do envio; com peça personalizada,
+    /// antes do início da produção.
+    #[must_use]
+    pub fn cancellable(&self) -> bool {
+        match self.status.as_str() {
+            sale_status::PENDING_PAYMENT => true,
+            sale_status::IN_PRODUCTION => {
+                !self.customized() || self.production_started_at.is_none()
+            }
+            sale_status::AWAITING_SHIPMENT => !self.customized(),
+            _ => false,
+        }
+    }
+
     /// Soma das peças.
     #[must_use]
     pub fn items_total(&self) -> Money {

@@ -265,6 +265,22 @@ impl InternalHandler for PaymentsInternal {
                     };
                     reply(&json!({ "status": status, "charge_id": c["result"]["charge_id"] }))
                 }
+                // Estorno do atendimento (história 09): sempre aceito, uma vez por
+                // `refund_id`. O teto do valor pago é do `orders` e, de verdade, do
+                // `saci-payments`.
+                "refund" => {
+                    let id = body["refund_id"].as_str().unwrap_or_default();
+                    let key = format!("RFD#{id}");
+                    if let Some((done, _)) = s.store.load::<Value>(&key, "META").await? {
+                        return reply(&done);
+                    }
+                    let refund =
+                        json!({ "refund_id": id, "status": "completed", "amount": body["amount"] });
+                    s.store
+                        .write(vec![WriteOp::create(Item::new(key, "META", &refund)?)])
+                        .await?;
+                    reply(&refund)
+                }
                 _ => Err(unknown_op("payments", op)),
             }
         })
