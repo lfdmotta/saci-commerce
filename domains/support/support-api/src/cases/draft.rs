@@ -454,7 +454,7 @@ impl Support {
     }
 
     /// O registro e a versão.
-    pub(crate) async fn load_case(&self, id: &str) -> Result<(CaseRecord, u64), Problem> {
+    pub async fn load_case(&self, id: &str) -> Result<(CaseRecord, u64), Problem> {
         self.store
             .load::<CaseRecord>(&case_pk(id), META)
             .await?

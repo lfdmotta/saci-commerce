@@ -788,6 +788,37 @@ impl Orders {
         Ok(())
     }
 
+    /// Põe o prazo de postagem da devolução em curso em "agora" e roda a
+    /// varredura, como se o tempo tivesse passado. Simulação do servidor de
+    /// desenvolvimento; nenhuma rota pública chega aqui.
+    ///
+    /// # Errors
+    /// `invalid-state` sem devolução esperando a postagem.
+    pub async fn expire_return_post(&self, sale_id: &str) -> Result<(), Problem> {
+        let now = self.clock.rfc3339();
+        self.change_sale(sale_id, |sale, _| {
+            let id = sale.id.clone();
+            let Some(r) = sale
+                .returns
+                .last_mut()
+                .filter(|r| r.status == rs::AWAITING_POST)
+            else {
+                return Err(problem("invalid-state"));
+            };
+            let mut ops: Vec<WriteOp> = r.post_by.iter().map(|p| due_op(p, &id)).collect();
+            r.post_by = Some(now.clone());
+            ops.push(WriteOp::put(Item::new(
+                RETURN_DUE,
+                format!("{now}#{id}"),
+                &json!({}),
+            )?));
+            Ok(Change::Save(ops))
+        })
+        .await?;
+        self.sweep_returns().await?;
+        Ok(())
+    }
+
     /// Prazo de postagem vencido: na primeira vez corre um segundo prazo igual;
     /// na segunda, a devolução se encerra sem estorno. Devolve quantas mudaram.
     ///

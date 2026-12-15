@@ -40,6 +40,7 @@ impl Consumer for FinanceEvents {
             "payments.payout.failed.v1",
             "orders.sale.delivered.v1",
             "orders.return.opened.v1",
+            "orders.return.closed.v1",
             "shipping.label.purchased.v1",
             // Exportação de dados (história 41).
             "identity.privacy.export.v1",

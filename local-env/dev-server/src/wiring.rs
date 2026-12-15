@@ -1,6 +1,7 @@
 //! Monta todos os serviços com os adaptadores em memória, como as Lambdas os
 //! montam com os adaptadores da AWS (`domains/<domínio>/lambda`).
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -50,6 +51,22 @@ pub(crate) const USER_AUDIENCE: &str = "saci-local";
 pub(crate) const GUEST_ISSUER: &str = "https://checkout.local.saci";
 /// Audiência do guest token.
 pub(crate) const GUEST_AUDIENCE: &str = "saci-api";
+
+/// As regras do atendimento, lidas do disco.
+const RULES_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../domains/support/config/regras.yaml"
+);
+
+/// O texto atual do arquivo de regras.
+pub(crate) fn rules_text() -> Result<String, String> {
+    std::fs::read_to_string(RULES_FILE).map_err(|e| e.to_string())
+}
+
+/// Quantas vezes um evento volta à fila local antes de ser abandonado.
+const REDELIVERIES: u32 = 5;
+/// Espera da primeira volta à fila; cresce a cada uma.
+const REDELIVERY_WAIT: Duration = Duration::from_millis(500);
 
 /// Barramento em processo: as escritas publicam aqui, um trabalhador entrega.
 #[derive(Debug, Clone)]
@@ -134,6 +151,12 @@ pub(crate) struct App {
     pub carrier_secret: Vec<u8>,
     /// `orders`, para as simulações de prazo (`simulations.rs`).
     pub orders_api: Orders,
+    /// `support`, para as simulações do atendimento (`support_simulations.rs`).
+    pub support_api: Support,
+    /// Os últimos pedidos de exemplo (`GET /dev/support/examples`).
+    pub examples: Mutex<Vec<saci_orders_api::examples::Example>>,
+    /// Remessa dos pedidos de exemplo, para os números não se repetirem.
+    pub example_batch: std::sync::atomic::AtomicU32,
     /// Os avisos que sairiam (`GET /dev/notifications`).
     pub notices: Notices,
     /// Aparelhos das contas (o aparelho virtual de cada conta).
@@ -218,12 +241,21 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         bridge.register_targets(&local, &["finance"]);
     }
     // Com SACI_DEV_ASSISTANT_URL, a Caipora de verdade atende /v1/assistant e
-    // chama os alvos internos daqui. O alvo interno `assistant` continua no
-    // sandbox: a Caipora não implementa `handoff_details` (ela encaminha ao
-    // atendimento por rota interna, decisão D4 da história 07), e repassá-lo
-    // fazia o support-handoffs tentar de novo e atrasar o barramento (P-48 da
-    // história 08).
+    // chama os alvos internos daqui. Do alvo interno `assistant`, só
+    // `case_messages` (história 09) vai para ela: a Caipora não implementa
+    // `handoff_details` (ela encaminha ao atendimento por rota interna, decisão
+    // D4 da história 07), e repassá-lo fazia o support-handoffs tentar de novo
+    // e atrasar o barramento (P-48 da história 08).
     let assistant_bridge = crate::assistant_bridge::from_env()?;
+    if let Some(a) = &assistant_bridge {
+        local.register(
+            "assistant",
+            Arc::new(crate::assistant_bridge::AssistantTarget {
+                caipora: a.bridge.target("assistant"),
+                sandbox: Arc::new(saci_commerce_sandbox::others::Assistant(sandbox.clone())),
+            }),
+        );
+    }
     let session_public_key = match &identity_bridge {
         Some(bridge) => bridge.session_public_key()?,
         None => session_key.public_key(),
@@ -329,10 +361,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     };
     // O atendimento anda no relógio dos pedidos: os prazos contam da entrega.
     // As regras são lidas do disco e relidas quando o arquivo muda.
-    let rules_file = std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../domains/support/config/regras.yaml"
-    ));
+    let rules_file = std::path::Path::new(RULES_FILE);
     let support = Support {
         store: registered(
             MemoryStore::new().with_clock(orders_clock.clone()),
@@ -471,6 +500,7 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         consumers,
         dedup: registered(MemoryStore::new(), &bus, &registry),
         clock: Arc::clone(&clock),
+        redelivery: bus.0.clone(),
         seeds: None,
     };
 
@@ -520,6 +550,9 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
         clock,
         carrier_secret,
         orders_api: orders.clone(),
+        support_api: support.clone(),
+        examples: Mutex::default(),
+        example_batch: std::sync::atomic::AtomicU32::default(),
         notices,
         notifications_store,
         dev_clock,
@@ -603,29 +636,58 @@ pub(crate) struct Worker {
     consumers: Vec<Arc<dyn Consumer>>,
     dedup: Arc<MemoryStore>,
     clock: Arc<dyn Clock>,
+    /// Por onde volta o evento que um consumidor ainda não pôde tratar.
+    redelivery: UnboundedSender<Event>,
     /// Sementes a aplicar antes de atender.
     pub seeds: Option<Seeds>,
 }
 
 impl Worker {
-    /// Roda até o canal fechar. Falha passageira tenta de novo 3 vezes.
+    /// Roda até o canal fechar. Falha passageira tenta de novo 3 vezes; depois o
+    /// evento volta à fila, como no SQS, até [`REDELIVERIES`] vezes: um aviso
+    /// pode depender de outro que ainda está atrás dele. Quem já o tratou não o
+    /// recebe de novo (deduplicação).
     pub(crate) async fn run(self) {
         let Some(mut rx) = self.rx.lock().ok().and_then(|mut r| r.take()) else {
             return;
         };
+        let mut returned: HashMap<String, u32> = HashMap::new();
         while let Some(event) = rx.recv().await {
+            let mut failed = false;
             for consumer in &self.consumers {
-                for attempt in 0..3 {
-                    let dedup: &dyn DocumentStore = self.dedup.as_ref();
-                    match deliver(dedup, consumer.as_ref(), &event, self.clock.epoch()).await {
-                        Ok(()) => break,
-                        Err(err) => {
-                            tracing::warn!(consumer = consumer.name(), attempt, error = %err, "consumidor falhou");
-                            tokio::time::sleep(Duration::from_millis(200)).await;
-                        }
-                    }
+                failed |= !self.hand_over(consumer.as_ref(), &event).await;
+            }
+            if !failed {
+                returned.remove(&event.id);
+                continue;
+            }
+            let times = returned.entry(event.id.clone()).or_default();
+            *times += 1;
+            if *times > REDELIVERIES {
+                returned.remove(&event.id);
+                tracing::error!(event = %event.event_type, "evento abandonado (na nuvem, iria à DLQ)");
+                continue;
+            }
+            let (queue, wait) = (self.redelivery.clone(), REDELIVERY_WAIT * *times);
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                let _ = queue.send(event);
+            });
+        }
+    }
+
+    /// Entrega a um consumidor; `false` quando nem a terceira tentativa deu certo.
+    async fn hand_over(&self, consumer: &dyn Consumer, event: &Event) -> bool {
+        for attempt in 0..3 {
+            let dedup: &dyn DocumentStore = self.dedup.as_ref();
+            match deliver(dedup, consumer, event, self.clock.epoch()).await {
+                Ok(()) => return true,
+                Err(err) => {
+                    tracing::warn!(consumer = consumer.name(), attempt, error = %err, "consumidor falhou");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             }
         }
+        false
     }
 }

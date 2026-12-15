@@ -554,6 +554,26 @@ impl RuleBook {
         Self::parse(EMBEDDED)
     }
 
+    /// As mesmas versões com outro horário da equipe (simulação local de "fora
+    /// do horário").
+    ///
+    /// # Errors
+    /// [`RulesError`] com um horário inválido.
+    pub fn with_service_hours(&self, hours: &ServiceHours) -> Result<Self, RulesError> {
+        hours.validate()?;
+        Ok(Self {
+            versions: self
+                .versions
+                .iter()
+                .map(|r| {
+                    let mut rules = Rules::clone(r);
+                    rules.service_hours = hours.clone();
+                    Arc::new(rules)
+                })
+                .collect(),
+        })
+    }
+
     fn started(rules: &Rules, day: Date) -> bool {
         parse_date(&rules.effective_from).is_some_and(|from| from <= day)
     }
@@ -642,6 +662,11 @@ impl RuleStore {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Troca as regras em uso. O arquivo vigiado volta a valer quando mudar.
+    pub fn replace(&self, book: RuleBook) {
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(book);
+    }
+
     fn refresh(&self, now: Instant) {
         let Some(watched) = &self.watched else { return };
         // Outra chamada já está conferindo: esta usa a versão em uso.
@@ -690,6 +715,29 @@ mod tests {
             .iter()
             .fold(first.to_owned(), |t, (a, b)| t.replace(a, b));
         format!("versions:\n{first}{second}")
+    }
+
+    #[test]
+    fn the_service_hours_can_be_replaced_for_a_simulation() -> Res {
+        let store = RuleStore::embedded()?;
+        let mut hours = store
+            .book()
+            .in_force(day("2026-12-15"))
+            .service_hours
+            .clone();
+        hours.closed_dates = vec!["2026-12-15".into()];
+        store.replace(store.book().with_service_hours(&hours)?);
+        let noon = day("2026-12-15").midnight().assume_utc() + time::Duration::hours(15);
+        assert!(
+            !store
+                .book()
+                .in_force(day("2026-12-15"))
+                .service_hours
+                .is_open(noon)
+        );
+        hours.from = "25:00".into();
+        assert!(store.book().with_service_hours(&hours).is_err());
+        Ok(())
     }
 
     #[test]

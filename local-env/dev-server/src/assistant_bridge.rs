@@ -6,9 +6,9 @@
 //!
 //! | O quê | Como |
 //! | --- | --- |
-//! | `/v1/assistant/*` | Repassado ao `saci-assistant-dev` **em fluxo**: cada pedaço do SSE segue para o cliente assim que chega, sem esperar o fim. A conta conferida aqui vai em `x-saci-dev-account` |
-//! | Alvo interno `assistant` (`handoff_details`) | Continua no sandbox: a Caipora não implementa a operação (P-48 da história 08) |
-//! | `catalog` (`public_listings`, `listing_details`, `search_internal`), `orders` (`purchase_signals`, `create_customization`), `customers` (`favorite_ids`, `personalization`), `media` (envio e conferência da imagem de personalização, história 08) | O assistant chama `POST /internal/{alvo}` daqui (só de `127.0.0.1`) |
+//! | `/v1/assistant/*` | Repassado ao `saci-assistant-dev` **em fluxo**: cada pedaço do SSE segue para o cliente assim que chega, sem esperar o fim. A conta conferida aqui vai em `x-saci-dev-account`, e o pedido de um acesso de visitante conferido, em `x-saci-dev-guest-order` |
+//! | Alvo interno `assistant` | `case_messages` (as mensagens de um atendimento, história 09) vai para lá; `handoff_details` continua no sandbox: a Caipora não implementa a operação (P-48 da história 08) |
+//! | `catalog` (`public_listings`, `listing_details`, `search_internal`), `orders` (`purchase_signals`, `create_customization`, `support_orders`), `customers` (`favorite_ids`, `personalization`), `media` (envio e conferência da imagem de personalização, história 08, e das fotos do atendimento, história 09), `support` (`open_case`, `evaluate`, `request_human`, `case_context`) | O assistant chama `POST /internal/{alvo}` daqui (só de `127.0.0.1`) |
 //! | Eventos que o assistant assina | [`AssistantEvents`] entrega em `POST /dev/events` de lá |
 //! | `assistant.*` | O assistant os entrega em `POST /dev/events` daqui |
 
@@ -18,9 +18,11 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
-use saci_commerce_kit::BoxFut;
 use saci_commerce_kit::events::{ConsumeError, Consumer, Event};
 use saci_commerce_kit::http::Request;
+use saci_commerce_kit::internal::InternalHandler;
+use saci_commerce_kit::{BoxFut, Problem};
+use serde_json::Value;
 use tokio::net::TcpStream;
 
 use crate::identity_bridge::Bridge;
@@ -57,7 +59,10 @@ pub(crate) fn from_env() -> Result<Option<AssistantBridge>, String> {
 /// Os alvos internos que o `saci-assistant-dev` pode chamar aqui.
 #[must_use]
 pub(crate) fn serves(target: &str) -> bool {
-    matches!(target, "catalog" | "orders" | "customers" | "media")
+    matches!(
+        target,
+        "catalog" | "orders" | "customers" | "media" | "support"
+    )
 }
 
 /// `search_internal` é do catálogo no contrato, mas mora na função da busca
@@ -119,6 +124,9 @@ impl AssistantBridge {
         if let Some(account) = req.auth.as_ref().and_then(|a| a.account_id.as_deref()) {
             builder = builder.header("x-saci-dev-account", account);
         }
+        if let Some(order) = req.auth.as_ref().and_then(|a| a.order_id.as_deref()) {
+            builder = builder.header("x-saci-dev-guest-order", order);
+        }
         let upstream = builder
             .body(Full::new(Bytes::from(req.body.clone())))
             .map_err(|e| e.to_string())?;
@@ -127,6 +135,26 @@ impl AssistantBridge {
             .await
             .map_err(|e| e.to_string())?;
         Ok(response.map(BodyExt::boxed))
+    }
+}
+
+/// O alvo interno `assistant` com a ponte ligada: o que a Caipora de verdade
+/// atende vai para ela; o resto fica no sandbox.
+#[derive(Debug)]
+pub(crate) struct AssistantTarget {
+    /// A Caipora.
+    pub caipora: std::sync::Arc<dyn InternalHandler>,
+    /// O sandbox.
+    pub sandbox: std::sync::Arc<dyn InternalHandler>,
+}
+
+impl InternalHandler for AssistantTarget {
+    fn call<'a>(&'a self, op: &'a str, payload: Value) -> BoxFut<'a, Result<Value, Problem>> {
+        if op == "case_messages" {
+            self.caipora.call(op, payload)
+        } else {
+            self.sandbox.call(op, payload)
+        }
     }
 }
 

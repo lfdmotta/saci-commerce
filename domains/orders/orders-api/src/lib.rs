@@ -20,6 +20,7 @@
 pub mod api;
 pub mod customization;
 pub mod customization_api;
+pub mod examples;
 pub mod export;
 pub mod internal;
 pub mod model;
