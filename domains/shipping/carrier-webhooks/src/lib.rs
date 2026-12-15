@@ -117,12 +117,29 @@ impl CarrierWebhooks {
             tracing::warn!(provider, "rastreio de código desconhecido");
             return Ok(Response::json(202, &json!({})));
         };
-        let event = events::event(
-            "shipping",
-            "shipping.tracking.updated.v1",
-            sale["sale_id"].as_str().unwrap_or_default(),
-            &json!({ "sale_id": sale["sale_id"], "storefront_id": sale["storefront_id"], "status": update.status }),
-        )?;
+        let sale_id = sale["sale_id"].as_str().unwrap_or_default();
+        // A remessa de volta de uma devolução tem evento próprio (história 09):
+        // no da ida, `delivered` marca a venda como entregue.
+        let event = if let Some(return_id) = sale["return_id"].as_str() {
+            let status = match update.status.as_str() {
+                "posted" => "posted",
+                "delivered" => "received",
+                _ => "in_transit",
+            };
+            events::event(
+                "shipping",
+                "shipping.return.updated.v1",
+                sale_id,
+                &json!({ "return_id": return_id, "sale_id": sale_id, "status": status }),
+            )?
+        } else {
+            events::event(
+                "shipping",
+                "shipping.tracking.updated.v1",
+                sale_id,
+                &json!({ "sale_id": sale_id, "storefront_id": sale["storefront_id"], "status": update.status }),
+            )?
+        };
         self.store.write(vec![WriteOp::Publish(event)]).await?;
         Ok(Response::json(202, &json!({})))
     }
@@ -132,4 +149,95 @@ impl CarrierWebhooks {
 #[must_use]
 pub fn sign(secret: &[u8], body: &[u8]) -> String {
     format!("sha256={}", hex::encode(hmac_sha256(secret, &[body])))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use saci_commerce_kit::clock::FixedClock;
+    use saci_commerce_kit::events::Event;
+    use saci_commerce_kit::store::{EventSink, Item, MemoryStore};
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct Sink(Mutex<Vec<Event>>);
+
+    impl EventSink for Sink {
+        fn publish(&self, events: Vec<Event>) {
+            if let Ok(mut all) = self.0.lock() {
+                all.extend(events);
+            }
+        }
+    }
+
+    /// A remessa de volta publica o evento dela, e nunca o da ida, que marcaria
+    /// a venda como entregue (história 09).
+    #[tokio::test]
+    async fn a_volta_e_a_ida_publicam_eventos_diferentes() -> Result<(), String> {
+        let store = Arc::new(MemoryStore::new());
+        let sink = Arc::new(Sink::default());
+        store.set_sink(sink.clone());
+        for (code, doc) in [
+            (
+                "IDA",
+                json!({ "sale_id": "sal_1", "storefront_id": "stf_1" }),
+            ),
+            (
+                "VOLTA",
+                json!({ "sale_id": "sal_1", "storefront_id": "stf_1", "return_id": "ret_1" }),
+            ),
+        ] {
+            let item = Item::new(format!("TRACK#{code}"), "META", &doc);
+            store
+                .write(vec![WriteOp::put(item.map_err(|e| e.to_string())?)])
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let hooks = CarrierWebhooks {
+            store,
+            clock: Arc::new(FixedClock::at(1_800_000_000)),
+            secrets: vec![("sandbox".into(), b"segredo".to_vec())],
+        };
+        let mut sent = Vec::new();
+        for (n, (code, status)) in [
+            ("VOLTA", "posted"),
+            ("VOLTA", "out_for_delivery"),
+            ("VOLTA", "delivered"),
+            ("IDA", "delivered"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body =
+                json!({ "event_id": format!("e{n}"), "tracking_code": code, "status": status });
+            let req = Request::new("POST", "/carrier/sandbox").with_json(&body);
+            let signature = sign(b"segredo", &req.body);
+            let res = hooks
+                .handle(req.with_header("x-saci-signature", &signature))
+                .await;
+            assert_eq!(res.status, 202, "{}", res.body);
+            let all = sink.0.lock().map_err(|e| e.to_string())?;
+            let event = all.last().ok_or("sem evento")?;
+            sent.push((
+                event.event_type.clone(),
+                event.data["status"].as_str().unwrap_or_default().to_owned(),
+            ));
+        }
+        let back = "shipping.return.updated.v1".to_owned();
+        assert_eq!(
+            sent,
+            [
+                (back.clone(), "posted".to_owned()),
+                (back.clone(), "in_transit".to_owned()),
+                (back, "received".to_owned()),
+                (
+                    "shipping.tracking.updated.v1".to_owned(),
+                    "delivered".to_owned()
+                ),
+            ]
+        );
+        Ok(())
+    }
 }

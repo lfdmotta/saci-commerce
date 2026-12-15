@@ -16,8 +16,10 @@
 //! | --- | --- | --- |
 //! | `LABEL#<venda>` | `META` | etiqueta: vitrine, chave no balde, id na transportadora |
 //! | `TRACK#<código>` | `META` | venda de um código de rastreio (para o webhook) |
+//! | `RETL#<devolução>` | `META` | etiqueta de volta (módulo [`returns`], história 09) |
 
 pub mod carrier;
+pub mod returns;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -63,7 +65,7 @@ pub struct Shipping {
 }
 
 /// Etiqueta guardada.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LabelRecord {
     /// Vitrine.
     pub storefront_id: String,
@@ -71,6 +73,13 @@ pub struct LabelRecord {
     pub key: String,
     /// Id na transportadora.
     pub label_id: String,
+    /// A peça já foi postada.
+    #[serde(default)]
+    pub posted: bool,
+    /// Resolução do atendimento que a invalidou (história 09). Com a chave
+    /// vazia, a venda foi cancelada antes de ter etiqueta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voided_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -190,7 +199,7 @@ impl Shipping {
             .load::<LabelRecord>(&format!("LABEL#{sale_id}"), "META")
             .await?
         {
-            Some((label, _)) if label.storefront_id == storefront => {
+            Some((label, _)) if label.storefront_id == storefront && label.voided_by.is_none() => {
                 let expires = self.clock.epoch() + LABEL_URL_SECS;
                 let url = self.signer.sign(&label.key, expires)?;
                 Ok(Response::ok(
@@ -259,6 +268,8 @@ impl Shipping {
             storefront_id: sale.storefront_id.clone(),
             key,
             label_id: label.label_id.clone(),
+            posted: false,
+            voided_by: None,
         };
         let event = events::event(
             "shipping",
@@ -282,6 +293,7 @@ impl Shipping {
         storefront_id: &str,
         tracking_code: &str,
     ) -> Result<(), Problem> {
+        self.mark_posted(sale_id).await?;
         let doc = json!({ "sale_id": sale_id, "storefront_id": storefront_id });
         Ok(self
             .store
@@ -307,6 +319,12 @@ impl InternalHandler for Shipping {
                 }
                 "quote" => {
                     reply(&json!({ "items": self.quote(&payload::<QuoteRequest>(body)?).await? }))
+                }
+                "create_return_label" => reply(&self.create_return_label(&payload(body)?).await?),
+                "void_label" => {
+                    let r: returns::VoidLabel = payload(body)?;
+                    let voided = self.void_label(&r).await?;
+                    reply(&json!({ "sale_id": r.sale_id, "voided": voided }))
                 }
                 _ => Err(unknown_op("shipping", op)),
             }

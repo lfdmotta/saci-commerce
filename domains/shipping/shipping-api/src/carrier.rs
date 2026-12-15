@@ -12,6 +12,8 @@
 use std::fmt;
 
 use saci_commerce_kit::BoxFut;
+use saci_commerce_kit::cursor::hmac_sha256;
+use saci_commerce_kit::pdf::pdf;
 use saci_commerce_kit::types::{Money, region_index, region_of};
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +90,20 @@ pub struct LabelRequest {
     pub service: String,
 }
 
+/// O que vai impresso na etiqueta de volta (história 09). Sem o nome nem o
+/// endereço de quem comprou.
+#[derive(Debug, Clone)]
+pub struct ReturnLabelRequest {
+    /// Devolução.
+    pub return_id: String,
+    /// Número legível da venda.
+    pub sale_number: String,
+    /// Nome da vitrine que recebe.
+    pub recipient_name: String,
+    /// Último dia para postar (`AAAA-MM-DD`).
+    pub post_by: String,
+}
+
 /// Etiqueta comprada.
 #[derive(Debug, Clone)]
 pub struct Label {
@@ -109,6 +125,11 @@ pub trait Carrier: Send + Sync + fmt::Debug {
     ) -> BoxFut<'a, Vec<Quote>>;
     /// Compra a etiqueta.
     fn buy_label<'a>(&'a self, request: &'a LabelRequest) -> BoxFut<'a, Result<Label, String>>;
+    /// Compra a etiqueta de volta de uma devolução, já com o rastreio.
+    fn buy_return_label<'a>(
+        &'a self,
+        request: &'a ReturnLabelRequest,
+    ) -> BoxFut<'a, Result<Label, String>>;
 }
 
 /// CEPs conhecidos e faixas por UF (o mesmo conjunto do mock da interface).
@@ -267,59 +288,44 @@ impl Carrier for TableCarrier {
             Ok(Label {
                 label_id: format!("lbl_{}", request.sale_id.trim_start_matches("sal_")),
                 tracking_code: None,
-                pdf: pdf(&lines),
+                pdf: pdf(&lines).into_bytes(),
             })
         })
     }
-}
 
-/// Um PDF de uma página com texto (Helvetica, WinAnsi). Sem dependência.
-#[must_use]
-pub fn pdf(lines: &[String]) -> Vec<u8> {
-    let escape = |s: &str| -> Vec<u8> {
-        s.chars()
-            .flat_map(|c| match c {
-                '(' | ')' | '\\' => vec![b'\\', c as u8],
-                c if (c as u32) < 0x80 => vec![c as u8],
-                // Latin-1 cobre os acentos do português (WinAnsiEncoding).
-                c if (c as u32) <= 0xFF => vec![c as u32 as u8],
-                _ => vec![b'?'],
+    fn buy_return_label<'a>(
+        &'a self,
+        request: &'a ReturnLabelRequest,
+    ) -> BoxFut<'a, Result<Label, String>> {
+        Box::pin(async move {
+            // Código simulado, no formato dos Correios. O mesmo pedido dá o mesmo.
+            let digest = hmac_sha256(b"saci-etiqueta-de-volta", &[request.return_id.as_bytes()]);
+            let number = digest
+                .iter()
+                .take(8)
+                .fold(0_u64, |n, b| (n << 8) | u64::from(*b));
+            let code = format!("SV{:09}BR", number % 1_000_000_000);
+            let (year, rest) = request.post_by.split_at_checked(4).unwrap_or_default();
+            let day = rest
+                .trim_start_matches('-')
+                .split('-')
+                .rev()
+                .collect::<Vec<_>>();
+            Ok(Label {
+                label_id: format!("lbl_{}", request.return_id.trim_start_matches("ret_")),
+                pdf: pdf(&[
+                    format!("SACI — devolução — venda {}", request.sale_number),
+                    "Postagem sem custo para quem devolve.".into(),
+                    format!("Poste até {}/{year}.", day.join("/")),
+                    String::new(),
+                    "DESTINATÁRIO".into(),
+                    request.recipient_name.clone(),
+                    String::new(),
+                    format!("Rastreio: {code}"),
+                ])
+                .into_bytes(),
+                tracking_code: Some(code),
             })
-            .collect()
-    };
-    let mut content: Vec<u8> = b"BT /F1 12 Tf 40 780 Td 16 TL\n".to_vec();
-    for line in lines {
-        content.push(b'(');
-        content.extend(escape(line));
-        content.extend(b") Tj T*\n");
+        })
     }
-    content.extend(b"ET");
-    let objects: Vec<Vec<u8>> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
-        [format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(), content, b"\nendstream".to_vec()].concat(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
-    ];
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, body) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n", i + 1).into_bytes());
-        out.extend(body);
-        out.extend(b"\nendobj\n");
-    }
-    let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).into_bytes());
-    for o in offsets {
-        out.extend(format!("{o:010} 00000 n \n").into_bytes());
-    }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .into_bytes(),
-    );
-    out
 }

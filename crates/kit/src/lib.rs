@@ -38,6 +38,7 @@ pub mod internal;
 pub mod jwt;
 pub mod limits;
 pub mod objects;
+pub mod pdf;
 pub mod privacy;
 pub mod problem;
 pub mod store;
