@@ -10,6 +10,8 @@
 //! | `POST /v1/orders/me/sales/{id}/ready` | `SELLER:pedidos` (só em `in_production`) |
 //! | `POST /v1/orders/me/sales/{id}/shipment` | `SELLER:pedidos` (só em `awaiting_shipment`) |
 //!
+//! As rotas do pedido de personalização ficam em [`crate::customization_api`].
+//!
 //! Regras de segurança aplicadas aqui:
 //!
 //! - quem compra vê só a cidade de destino; a vitrine vê o endereço completo
@@ -98,6 +100,10 @@ pub fn package_status(sale: &str) -> &'static str {
 
 impl Orders {
     async fn route(&self, req: &Request) -> HttpResult {
+        // Pedido de personalização (história 08).
+        if let Some(result) = self.customization_route(req).await {
+            return result;
+        }
         match (req.method.as_str(), req.segments().as_slice()) {
             ("GET", ["v1", "orders", "me", "purchases"]) => self.purchases(req).await,
             ("GET", ["v1", "orders", "me", "purchases", id]) => {
@@ -302,7 +308,11 @@ impl Orders {
         Ok(Response::ok(&body))
     }
 
-    async fn owned_sale(&self, storefront: &str, id: &str) -> Result<SaleRecord, Problem> {
+    pub(crate) async fn owned_sale(
+        &self,
+        storefront: &str,
+        id: &str,
+    ) -> Result<SaleRecord, Problem> {
         match self
             .store
             .load::<SaleRecord>(&keys::sale(id), keys::META)
@@ -335,7 +345,7 @@ impl Orders {
         }
         let mut v = json!({
             "id": s.id, "number": s.number, "status": s.status, "placed_at": s.placed_at, "updated_at": s.updated_at,
-            "buyer": s.buyer, "items": s.items, "deadline": s.deadline, "shipping": shipping, "history": s.history,
+            "buyer": s.buyer, "items": crate::customization::public_items(&s.items, Some(&s.number)), "deadline": s.deadline, "shipping": shipping, "history": s.history,
         });
         for (k, val) in [("invoice", &s.invoice), ("return", &s.return_info)] {
             if let Some(val) = val {

@@ -3,6 +3,7 @@
 //! | Seção | O que sai |
 //! | --- | --- |
 //! | `consumidor/pedidos` | As compras da conta (índice `ACC#`): o pedido e as vendas dele **como guardados**, sem os campos internos. As `address_ref` vão como referências; o identity as abre no cofre. Notas fiscais: [`InvoiceSource`] |
+//! | `consumidor/pedidos` (`personalizacoes`) | Os pedidos de personalização da conta (história 08), comprados ou não, sem o resumo do comprovante, e a imagem enviada (a versão de produção), copiada pelo endereço assinado do `media` |
 //! | `lojista/financeiro` | As vendas das vitrines da pessoa responsável (índice `STF#`), pela lista [`SELLER_SALE_FIELDS`]: nada que identifique quem comprou (decisão R3) |
 //!
 //! A venda vista pelo lojista é a **exceção** à regra da exportação: ela tem
@@ -147,8 +148,52 @@ impl Orders {
         refs.dedup();
         ctx.address_refs(section, &refs).await?;
         let mut counts = vec![w.finish().await.map_err(sink_problem)?];
+        counts.push(self.export_customizations(ctx, section).await?);
         counts.push(self.export_invoices(ctx, section, &sale_ids).await?);
         Ok(counts)
+    }
+
+    /// Os pedidos de personalização de quem pediu, com a imagem. Nunca vão
+    /// na exportação do lojista: lá a venda leva só `customized: true`.
+    async fn export_customizations(
+        &self,
+        ctx: &ExportContext<'_>,
+        section: Section,
+    ) -> Result<SectionCount, Problem> {
+        let mut w = ctx.writer(section, "personalizacoes", "saci-commerce/orders");
+        for entry in self
+            .store
+            .query_all(keys::account(&ctx.subject.account_id), "CUS#".into())
+            .await?
+        {
+            let id = entry.sk.rsplit('#').next().unwrap_or_default().to_owned();
+            let Some(item) = self
+                .store
+                .get(&crate::customization::customization_pk(&id), keys::META)
+                .await?
+            else {
+                continue;
+            };
+            let mut doc = redacted(item.doc, &["claim_digest"]);
+            if let Some(upload) = doc["upload_id"].as_str().map(str::to_owned) {
+                // O arquivo é copiado pelo endereço (resolvedor de `files./customizations/`);
+                // imagem já apagada não entra.
+                let signed: Result<Value, Problem> = saci_commerce_kit::internal::call(
+                    self.internal.as_ref(),
+                    "media",
+                    "customization_image_url",
+                    &json!({ "upload_id": upload, "variant": "original" }),
+                )
+                .await;
+                if let Ok(signed) = signed
+                    && let Some(url) = signed["url"].as_str()
+                {
+                    doc["image_file"] = json!({ "url": url });
+                }
+            }
+            w.push(id, doc).await.map_err(sink_problem)?;
+        }
+        w.finish().await.map_err(sink_problem)
     }
 
     async fn export_invoices(

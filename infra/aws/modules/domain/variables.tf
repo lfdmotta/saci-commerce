@@ -164,6 +164,11 @@ variable "privacy_exports" {
     cdn_bucket   = optional(string)
     cdn_base_url = optional(string, "https://cdn.saci.art.br")
     files_bucket = optional(string)
+    # História 08: imagens de personalização (bucket privado do `media`, chave
+    # própria), copiadas pelo endereço assinado de `files.`.
+    customizations_bucket      = optional(string)
+    customizations_kms_key_arn = optional(string)
+    files_base_url             = optional(string, "https://files.saci.art.br")
   })
   default = null
 }

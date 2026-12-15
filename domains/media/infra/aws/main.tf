@@ -9,7 +9,12 @@
  *   quarentena; o resultado chega pelo EventBridge e dispara a esteira. No local
  *   (`malware_scan = "none"`), a notificação do S3 dispara a esteira direto;
  * - **publicação**: a esteira grava em `media/` no balde do CDN da plataforma
- *   (SSM `/saci/<env>/edge/bucket/cdn`), servido por `cdn.saci.art.br`.
+ *   (SSM `/saci/<env>/edge/bucket/cdn`), servido por `cdn.saci.art.br`;
+ * - **personalização** (história 08, S-17): balde privado
+ *   `saci-<env>-media-customizations-<conta>` com chave KMS própria, nunca o CDN.
+ *   As versões ficam em `customizations/{pending,orders,delivered}/`, com prazo
+ *   por prefixo (10 dias; 1.827 dias). Leitura só pela distribuição de `files.`
+ *   (`/customizations/*`, URL assinada de 5 minutos), na rota do saci-boiuna.
  */
 
 data "aws_caller_identity" "current" {}
@@ -35,6 +40,40 @@ variable "site_origins" {
   default     = ["https://saci.art.br"]
 }
 
+variable "files_base_url" {
+  description = "Base pública de `files.` (URLs assinadas das imagens de personalização)."
+  type        = string
+  default     = "https://files.saci.art.br"
+}
+
+variable "files_key_pair_id" {
+  description = "Id da chave pública do CloudFront de `files.`. Nulo: assinatura de desenvolvimento."
+  type        = string
+  default     = null
+}
+
+variable "files_private_key_param" {
+  description = "Parâmetro SSM (SecureString) com a chave privada PKCS#8 que assina as URLs de `files.`."
+  type        = string
+  default     = null
+}
+
+variable "customization_expirations" {
+  description = "Dias até apagar as imagens de personalização, por prefixo (S-17). O prazo recomeça a cada mudança de prefixo."
+  type        = map(number)
+  default = {
+    "customizations/pending/"   = 10
+    "customizations/orders/"    = 1827
+    "customizations/delivered/" = 1827
+  }
+}
+
+variable "decoder_memory_mb" {
+  description = "Teto de memória do processo que decodifica as imagens de personalização."
+  type        = number
+  default     = 1024
+}
+
 variable "cdn_base_url" {
   description = "Base pública do CDN."
   type        = string
@@ -42,29 +81,48 @@ variable "cdn_base_url" {
 }
 
 locals {
-  quarantine = "saci-${var.environment}-media-quarantine-${data.aws_caller_identity.current.account_id}"
-  cdn_bucket = data.aws_ssm_parameter.cdn_bucket.value
-  env = {
-    QUARANTINE_BUCKET = local.quarantine
-    CDN_BUCKET        = local.cdn_bucket
-    CDN_BASE_URL      = var.cdn_base_url
-    MALWARE_SCAN      = var.malware_scan
-  }
+  is_local       = var.environment == "local"
+  account_id     = data.aws_caller_identity.current.account_id
+  quarantine     = "saci-${var.environment}-media-quarantine-${local.account_id}"
+  customizations = "saci-${var.environment}-media-customizations-${local.account_id}"
+  cdn_bucket     = data.aws_ssm_parameter.cdn_bucket.value
+  env = merge(
+    {
+      QUARANTINE_BUCKET     = local.quarantine
+      CUSTOMIZATIONS_BUCKET = local.customizations
+      CDN_BUCKET            = local.cdn_bucket
+      CDN_BASE_URL          = var.cdn_base_url
+      FILES_BASE_URL        = var.files_base_url
+      MALWARE_SCAN          = var.malware_scan
+      DECODER_MEMORY_MB     = tostring(var.decoder_memory_mb)
+    },
+    var.files_key_pair_id == null ? {} : { FILES_KEY_PAIR_ID = var.files_key_pair_id, FILES_PRIVATE_KEY_PARAM = var.files_private_key_param },
+  )
+  # Ler, mover e apagar as versões; a chave própria do balde; a chave de assinatura de files.
+  customization_statements = concat(
+    [{ Sid = "Customizations", Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], Resource = "${module.customizations.arn}/customizations/*" }],
+    local.is_local ? [] : [{ Sid = "CustomizationsKey", Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = module.customizations_key[0].arn }],
+    var.files_private_key_param == null ? [] : [{ Sid = "SigningKey", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${var.region}:${local.account_id}:parameter/saci/${var.environment}/*" }],
+  )
   quarantine_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Sid      = "Quarantine"
       Effect   = "Allow"
       Action   = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:GetObjectTagging"]
       Resource = "${module.quarantine.arn}/quarantine/*"
-    }]
+    }], local.customization_statements)
   })
   pipeline_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       { Sid = "Quarantine", Effect = "Allow", Action = ["s3:GetObject", "s3:DeleteObject", "s3:GetObjectTagging"], Resource = "${module.quarantine.arn}/quarantine/*" },
       { Sid = "PublishToCdn", Effect = "Allow", Action = ["s3:PutObject"], Resource = "arn:aws:s3:::${local.cdn_bucket}/media/*" },
-    ]
+    ], local.customization_statements)
+  })
+  customizations_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.customization_statements
   })
 }
 
@@ -77,6 +135,66 @@ module "quarantine" {
   expiration_days = 1
   versioning      = false
   force_destroy   = var.environment == "local" || var.environment == "dev"
+}
+
+# --- Imagens de personalização (história 08, S-17) ---------------------------------------
+
+# Chave própria: a política aceita o CloudFront de files. (OAC) decifrar só
+# os objetos deste balde.
+data "aws_ssm_parameter" "files_distribution_arn" {
+  count = local.is_local ? 0 : 1
+  name  = "/saci/${var.environment}/edge/distribution-arn/files"
+}
+
+module "customizations_key" {
+  source      = "../../../../../saci-boiuna/libs/terraform/aws/kms-key"
+  count       = local.is_local ? 0 : 1
+  alias       = "saci-${var.environment}-media-customizations"
+  description = "Imagens de personalização enviadas por quem compra (saci-commerce, media)"
+  data_class  = "C2"
+
+  extra_policy_json = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "CloudFrontFilesRead"
+      Effect    = "Allow"
+      Principal = { Service = "cloudfront.amazonaws.com" }
+      Action    = ["kms:Decrypt"]
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:SourceArn" = data.aws_ssm_parameter.files_distribution_arn[0].value } }
+    }]
+  })
+}
+
+module "customizations" {
+  source = "../../../../../saci-boiuna/libs/terraform/aws/secure-bucket"
+
+  name               = local.customizations
+  data_class         = "C2"
+  kms_key_arn        = local.is_local ? module.domain.key_arn : module.customizations_key[0].arn
+  versioning         = false
+  prefix_expirations = var.customization_expirations
+  force_destroy      = var.environment == "local" || var.environment == "dev"
+
+  # Só a distribuição de files. lê, e só em customizations/ (o CloudFront
+  # repassa o caminho /customizations/* inteiro).
+  extra_policy_json = local.is_local ? null : jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "CloudFrontFilesRead"
+      Effect    = "Allow"
+      Principal = { Service = "cloudfront.amazonaws.com" }
+      Action    = "s3:GetObject"
+      Resource  = "arn:aws:s3:::${local.customizations}/customizations/*"
+      Condition = { StringEquals = { "AWS:SourceArn" = data.aws_ssm_parameter.files_distribution_arn[0].value } }
+    }]
+  })
+}
+
+resource "aws_ssm_parameter" "customizations_bucket" {
+  name  = "/saci/${var.environment}/commerce/media/bucket/customizations"
+  type  = "String"
+  value = module.customizations.id
 }
 
 resource "aws_s3_bucket_cors_configuration" "quarantine" {
@@ -104,8 +222,12 @@ module "domain" {
   functions = {
     privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "media-api: envio assinado e estado", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
-    internal = { role = "internal", description = "Estado dos envios para catalog e sellers", tables_read = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
-    pipeline = { role = "pipeline", description = "media-pipeline: verificação, reescrita sem EXIF, tamanhos, CDN", memory_mb = 1536, timeout_seconds = 60, tables_write = ["main"], environment = local.env, extra_policy_json = local.pipeline_policy, reserved_concurrency = 20 }
+    internal = { role = "internal", description = "Estado dos envios para catalog e sellers; guarda e URL das imagens de personalização", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy }
+    # História 08: a Caipora só envia, lê e apaga (Restricted); guardar, soltar e
+    # o endereço assinado ficam na media-internal, que o papel dela não invoca.
+    assistant = { role = "assistant", description = "Envio, leitura e apagamento da imagem de personalização pela Caipora", tables_write = ["main"], environment = local.env, extra_policy_json = local.quarantine_policy, invoke_principals = var.assistant_callers }
+    pipeline = { role = "pipeline", description = "media-pipeline: verificação, reescrita sem EXIF, tamanhos, CDN; decodificação isolada da personalização", memory_mb = 1536 + var.decoder_memory_mb, timeout_seconds = 60, tables_write = ["main"], environment = local.env, extra_policy_json = local.pipeline_policy, reserved_concurrency = 20 }
+    events   = { role = "events", description = "Imagens de personalização da compra entregue para delivered/", timeout_seconds = 30, tables_write = ["main"], environment = local.env, extra_policy_json = local.customizations_policy }
     relay    = { role = "relay", description = "Outbox das imagens para o barramento", tables_read = ["main"] }
   }
 
@@ -120,6 +242,7 @@ module "domain" {
       description = "Exclusão de conta (história 40)"
       event_types = ["identity.privacy.requested.v1", "identity.privacy.cancelled.v1", "identity.privacy.execute.v1"]
     }
+    events = { function = "events", description = "Venda entregue: imagens de personalização (S-17)", event_types = ["orders.sale.delivered.v1"] }
   }
 
   internal_targets = local.internal_targets
@@ -244,6 +367,11 @@ output "functions" {
 output "quarantine_bucket" {
   description = "Balde da quarentena."
   value       = module.quarantine.id
+}
+
+output "customizations_bucket" {
+  description = "Balde privado das imagens de personalização."
+  value       = module.customizations.id
 }
 
 output "deployment_trigger" {

@@ -247,6 +247,43 @@ const CATALOG: &[Entry] = &[
         "Este anúncio tem pedido em aberto. Conclua o pedido antes de retirar a peça.",
     ),
     (
+        "stock-changed",
+        409,
+        "O estoque mudou",
+        "O estoque mudou enquanto você editava. Confira o número atual e confirme de novo.",
+    ),
+    // Pedido de personalização (história 08): textos de common/error-codes.yaml.
+    (
+        "customization-unavailable",
+        409,
+        "Pedido indisponível",
+        "Este pedido de personalização não pode mais ser usado. Ele venceu, já foi usado numa compra ou foi encerrado.",
+    ),
+    (
+        "customization-not-approved",
+        409,
+        "Esperando o artesão",
+        "O artesão ainda não aprovou este pedido. Você poderá pagar depois do aceite.",
+    ),
+    (
+        "customization-already-answered",
+        409,
+        "Pedido já respondido",
+        "Este pedido já foi respondido. Abra de novo para ver a resposta.",
+    ),
+    (
+        "customization-changed",
+        409,
+        "O pedido mudou",
+        "O pedido ou o preço da peça mudou. Confira o resumo de novo.",
+    ),
+    (
+        "customization-limit-reached",
+        429,
+        "Limite de pedidos",
+        "Você chegou ao limite de pedidos de personalização abertos. Espere a resposta do artesão ou desista de um pedido.",
+    ),
+    (
         "invalid-state",
         409,
         "Situação não permite a ação",

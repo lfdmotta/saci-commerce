@@ -31,6 +31,7 @@ fn listing(id: &str, status: ListingStatus) -> ListingRecord {
         stock: 1,
         production_days: 0,
         customizable: false,
+        customization: None,
         ships_abroad: false,
         attributes: vec![],
         photos: vec![Photo {

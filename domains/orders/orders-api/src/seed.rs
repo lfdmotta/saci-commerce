@@ -108,6 +108,7 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
         .iter()
         .zip(&found.items)
         .map(|(i, f)| OrderLine {
+            customization_id: None,
             listing_id: i.listing_id.clone(),
             title: f["title"].as_str().unwrap_or_default().to_owned(),
             storefront_id: f["storefront_id"].as_str().unwrap_or_default().to_owned(),

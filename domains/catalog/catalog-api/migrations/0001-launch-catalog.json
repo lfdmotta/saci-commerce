@@ -680,7 +680,29 @@
       "seq": 3,
       "created_at": "2026-10-14T00:00:00Z",
       "updated_at": "2026-10-14T00:00:00Z",
-      "published_at": "2026-10-14T00:00:00Z"
+      "published_at": "2026-10-14T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [
+          {
+            "key": "cor-do-esmalte",
+            "name": "Cor do esmalte",
+            "values": [
+              "Azul",
+              "Verde",
+              "Âmbar",
+              "Variadas"
+            ],
+            "default_value": "Variadas"
+          }
+        ],
+        "image": "off",
+        "people_photos": false,
+        "text": "optional",
+        "text_max_length": 20,
+        "instructions": "O texto é gravado no fundo de cada tigela, antes da queima, em letra de forma.",
+        "production_days": 15
+      }
     },
     {
       "id": "lst_01M6A6FT0090WH2MS7M0A67WED",
@@ -852,7 +874,35 @@
       "seq": 5,
       "created_at": "2026-10-09T00:00:00Z",
       "updated_at": "2026-10-09T00:00:00Z",
-      "published_at": "2026-10-09T00:00:00Z"
+      "published_at": "2026-10-09T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [
+          {
+            "key": "engobe",
+            "name": "Engobe",
+            "values": [
+              "Natural",
+              "Branco",
+              "Terracota"
+            ],
+            "default_value": "Natural"
+          },
+          {
+            "key": "altura",
+            "name": "Altura",
+            "values": [
+              "15 cm",
+              "25 cm",
+              "35 cm"
+            ]
+          }
+        ],
+        "image": "off",
+        "people_photos": false,
+        "text": "off",
+        "production_days": 10
+      }
     },
     {
       "id": "lst_01M6A6FT004KGGD4HTN2V6KMP9",
@@ -1098,7 +1148,16 @@
       "seq": 8,
       "created_at": "2026-09-28T00:00:00Z",
       "updated_at": "2026-09-28T00:00:00Z",
-      "published_at": "2026-09-28T00:00:00Z"
+      "published_at": "2026-09-28T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [],
+        "image": "required",
+        "people_photos": false,
+        "text": "off",
+        "instructions": "Modelamos o seu bicho de estimação a partir de uma foto dele, de corpo inteiro e de lado. Não modelamos pessoas.",
+        "production_days": 12
+      }
     },
     {
       "id": "lst_01M6A6FT00Q2YK4SYJ2J3N3B10",
@@ -2253,7 +2312,28 @@
       "seq": 22,
       "created_at": "2026-09-19T00:00:00Z",
       "updated_at": "2026-09-19T00:00:00Z",
-      "published_at": "2026-09-19T00:00:00Z"
+      "published_at": "2026-09-19T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [
+          {
+            "key": "tamanho-do-bastidor",
+            "name": "Tamanho do bastidor",
+            "values": [
+              "15 cm",
+              "20 cm",
+              "25 cm"
+            ],
+            "default_value": "20 cm"
+          }
+        ],
+        "image": "required",
+        "people_photos": true,
+        "text": "optional",
+        "text_max_length": 30,
+        "instructions": "Bordamos o retrato a partir de uma foto. A foto precisa mostrar o rosto de frente, com boa luz. Até três pessoas por bastidor.",
+        "production_days": 20
+      }
     },
     {
       "id": "lst_01M6A6FT00EPQ40EG8NZWKDF49",
@@ -3162,6 +3242,202 @@
       "created_at": "2026-09-08T00:00:00Z",
       "updated_at": "2026-09-08T00:00:00Z",
       "published_at": "2026-09-08T00:00:00Z"
+    },
+    {
+      "id": "lst_01M6A6FT00PANQDEPRAT0BV001",
+      "storefront_id": "stf_01M6A6FT00CZM240S7HHZMNRKX",
+      "title": "Pano de prato pintado à mão",
+      "description": "Pano de prato de algodão cru pintado à mão no ateliê, com tinta para tecido fixada a quente. Lava na máquina sem perder a cor.\n\nO ateliê pinta no pano a figura que você mandar, em traço de uma cor só.",
+      "category": "tecelagem",
+      "category_path": "Casa > Cozinha",
+      "price": {
+        "amount": 4500,
+        "currency": "BRL"
+      },
+      "quantity": 12,
+      "stock": 12,
+      "production_days": 0,
+      "customizable": true,
+      "ships_abroad": false,
+      "attributes": [
+        {
+          "key": "livre:materia",
+          "label": "Matéria",
+          "kind": "text",
+          "value": "Algodão cru"
+        },
+        {
+          "key": "livre:tamanho",
+          "label": "Tamanho",
+          "kind": "text",
+          "value": "45 x 70 cm (M)"
+        },
+        {
+          "key": "livre:cuidados",
+          "label": "Cuidados",
+          "kind": "text",
+          "value": "Lavar do avesso, sem alvejante"
+        }
+      ],
+      "photos": [
+        {
+          "photo_id": "pho_01M6A6FT00PANQDEPRAT0F001",
+          "url": "https://images.unsplash.com/photo-1766418393788-dc829192ab5f?w=1000&q=72&auto=format&fit=crop",
+          "alt": "Pano de algodão cru com pintura em traço"
+        },
+        {
+          "photo_id": "pho_01M6A6FT00PANQDEPRAT0F002",
+          "url": "https://images.unsplash.com/photo-1766418393788-dc829192ab5f?w=1000&q=72&auto=format&fit=crop&h=1000&crop=focalpoint&fp-z=2.6&fp-x=0.5&fp-y=0.5",
+          "alt": "De perto: pintura em traço no pano de algodão"
+        }
+      ],
+      "status": "published",
+      "curated_badges": [
+        "novo"
+      ],
+      "materials": [
+        "algodão cru",
+        "tinta para tecido"
+      ],
+      "tags": [
+        "pano de prato",
+        "cozinha",
+        "presente",
+        "pintado à mão"
+      ],
+      "section": {
+        "slug": "conjuntos",
+        "name": "Conjuntos para a mesa"
+      },
+      "rank": 13,
+      "placements": [],
+      "seq": 37,
+      "created_at": "2026-10-14T00:00:00Z",
+      "updated_at": "2026-10-14T00:00:00Z",
+      "published_at": "2026-10-14T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [
+          {
+            "key": "cor-do-pano",
+            "name": "Cor do pano",
+            "values": [
+              "Cru",
+              "Verde",
+              "Azul"
+            ],
+            "default_value": "Cru"
+          },
+          {
+            "key": "tamanho",
+            "name": "Tamanho",
+            "values": [
+              "P",
+              "M",
+              "G"
+            ],
+            "default_value": "M"
+          }
+        ],
+        "image": "optional",
+        "people_photos": false,
+        "text": "off",
+        "instructions": "Eu aceito uma imagem para pintar no pano de prato. A imagem precisa ser uma figura com fundo transparente e desenho de traçado monocromático.",
+        "production_days": 7
+      }
+    },
+    {
+      "id": "lst_01M6A6FT00CANECA0BV0000001",
+      "storefront_id": "stf_01M6A6FT00CZM240S7HHZMNRKX",
+      "title": "Caneca de grés esmaltada",
+      "description": "Caneca de grés torneada no ateliê, com alça puxada à mão e esmalte liso por dentro e por fora. Cabe 300 ml.\n\nVai à lava-louças e ao micro-ondas.",
+      "category": "ceramica",
+      "category_path": "Mesa posta > Canecas e xícaras",
+      "price": {
+        "amount": 8900,
+        "currency": "BRL"
+      },
+      "quantity": 8,
+      "stock": 8,
+      "production_days": 0,
+      "customizable": true,
+      "ships_abroad": false,
+      "attributes": [
+        {
+          "key": "livre:materia",
+          "label": "Matéria",
+          "kind": "text",
+          "value": "Grés de alta temperatura"
+        },
+        {
+          "key": "livre:capacidade",
+          "label": "Capacidade",
+          "kind": "text",
+          "value": "300 ml"
+        },
+        {
+          "key": "livre:cor",
+          "label": "Cor",
+          "kind": "text",
+          "value": "Branco"
+        },
+        {
+          "key": "livre:cuidados",
+          "label": "Cuidados",
+          "kind": "text",
+          "value": "Vai à lava-louças e ao micro-ondas"
+        }
+      ],
+      "photos": [
+        {
+          "photo_id": "pho_01M6A6FT00CANECA0BV00F001",
+          "url": "https://images.unsplash.com/photo-1610128361323-6e941c97f023?w=1000&q=72&auto=format&fit=crop&h=1000&crop=focalpoint&fp-z=1.8&fp-x=0.2&fp-y=0.62",
+          "alt": "Copo de grés sobre dois bowls empilhados"
+        }
+      ],
+      "status": "published",
+      "curated_badges": [
+        "novo"
+      ],
+      "materials": [
+        "grés",
+        "esmalte"
+      ],
+      "tags": [
+        "caneca",
+        "café",
+        "mesa posta",
+        "presente"
+      ],
+      "section": {
+        "slug": "conjuntos",
+        "name": "Conjuntos para a mesa"
+      },
+      "rank": 14,
+      "placements": [],
+      "seq": 38,
+      "created_at": "2026-10-14T00:00:00Z",
+      "updated_at": "2026-10-14T00:00:00Z",
+      "published_at": "2026-10-14T00:00:00Z",
+      "customization": {
+        "rules_version": 1,
+        "attributes": [
+          {
+            "key": "cor",
+            "name": "Cor",
+            "values": [
+              "Branco",
+              "Preto",
+              "Azul"
+            ],
+            "default_value": "Branco"
+          }
+        ],
+        "image": "off",
+        "people_photos": false,
+        "text": "off",
+        "production_days": 5
+      }
     }
   ]
 }

@@ -10,7 +10,11 @@
 // compra com cartão, cartão recusado, Pix, compra sem conta (guest token),
 // painel do artesão (painel, vitrine com If-Match, anúncio com foto enviada,
 // pausar), vendas (peça pronta → etiqueta assinada → postagem → entrega pela
-// transportadora → avaliação), equipe (convite e aceite) e chamados.
+// transportadora → avaliação), equipe (convite e aceite), chamados e o pedido
+// "do seu jeito" (história 08, tarefa 69): regras da peça, pedido criado como
+// a Caipora cria, proposta da vitrine, aceite, compra com Pix, comanda,
+// recusa, vencimento pela rota, avisos e POST /dev/reset (que apaga tudo:
+// por isso vem por último).
 import crypto from 'node:crypto';
 
 const BASE = process.env.BASE ?? 'http://localhost:8787';
@@ -308,6 +312,106 @@ check('texto de quem compra mascarado (S-23)', full && !JSON.stringify(full).inc
 section('Avaliação');
 const buyerOrders = await call('GET', '/v1/orders/me/purchases', { token });
 check('compra entregue', buyerOrders.json.items.some((p) => p.status === 'delivered'));
+
+section('Do seu jeito (história 08)');
+{
+  const TIGELAS = 'lst_01M6A6FT00T7A3XNBF6AV1RE3Q';
+  // Pelo celular: o roteiro acima troca o e-mail da Marina.
+  const BUYER_PHONE = '+5585988887777';
+  const marina = await login(BUYER_PHONE);
+  const mtk = marina.access_token;
+  const helena = (await login(ARTISAN_EMAIL)).access_token;
+  const rules = await call('GET', `/v1/catalog/listings/${TIGELAS}`);
+  const listingPrice = rules.json?.price?.amount;
+  check('regras da peça na ficha', rules.status === 200 && rules.json?.customization, rules.json?.customization);
+
+  // O pedido como o saci-assistant cria (POST /internal/orders, só da máquina).
+  const create = async (n) => {
+    // Id no formato dos outros (ULID em Crockford), novo a cada rodada.
+    const id = `cus_01M9${[...crypto.randomBytes(22)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('')}`;
+    const r = await call('POST', '/internal/orders', {
+      body: {
+        op: 'create_customization',
+        payload: {
+          customization_id: id, listing_id: TIGELAS, rules_version: 1, estimated_days: 15, quantity: 1,
+          specification: { options: [{ key: 'cor-do-esmalte', name: 'Cor do esmalte', value: 'Azul', changed: true }], instructions: [] },
+          account_id: marina.account.id,
+        },
+      },
+    });
+    const out = r.json?.ok ?? r.json;
+    return { status: r.status, id: out?.customization_id, claim: out?.claim_token, raw: r.json };
+  };
+  const a = await create(1);
+  check('pedido criado (cus_ e comprovante)', a.id?.startsWith('cus_') && a.claim, a.raw);
+
+  // A vitrine propõe outro preço e prazo; quem pediu aceita os valores vistos.
+  const inbox = await call('GET', '/v1/orders/me/customization-requests', { token: helena });
+  check('pedido na caixa da vitrine', inbox.status === 200 && JSON.stringify(inbox.json).includes(a.id), inbox.json);
+  const price = listingPrice + 2000;
+  const propose = await call('POST', `/v1/orders/me/customization-requests/${a.id}/response`, {
+    token: helena, idem: uuid(),
+    body: { decision: 'propose_change', unit_price: { amount: price, currency: 'BRL' }, price_reason: 'labor', production_days: 20, days_reason: 'quantity' },
+  });
+  check('proposta da vitrine (preço e prazo)', propose.status === 200, propose.json);
+  const seen = await call('GET', `/v1/orders/customizations/${a.id}`, { token: mtk });
+  check('quem pediu vê a proposta', seen.status === 200 && JSON.stringify(seen.json).includes(String(price)), seen.json);
+  // O aviso sai pelo barramento: espera até 10 s.
+  let notices;
+  for (let i = 0; i < 40; i++) {
+    notices = await call('GET', `/dev/notifications?account=${marina.account.id}`);
+    if (notices.json?.items?.some((n) => n.link?.includes(a.id))) break;
+    await sleep(250);
+  }
+  check('aviso da proposta para quem pediu', notices.status === 200 && notices.json?.items?.some((n) => n.link?.includes(a.id)), notices.json);
+  const accept = await call('POST', `/v1/orders/customizations/${a.id}/acceptance`, {
+    token: mtk, idem: uuid(), body: { unit_price: { amount: price, currency: 'BRL' }, production_days: 20 },
+  });
+  check('aceite com os valores vistos', accept.status === 200, accept.json);
+
+  // Compra com Pix pelo preço combinado.
+  const tig = (await call('GET', `/v1/catalog/listings/${TIGELAS}`)).json;
+  const q = await call('POST', '/v1/shipping/quotes', { body: { postal_code: '60175047', storefronts: [{ artisan_id: tig.artisan.id, items: [{ listing_id: TIGELAS, quantity: 1 }] }] } });
+  const order = await call('POST', '/v1/checkout', {
+    token: mtk, idem: uuid(),
+    body: {
+      items: [{ listing_id: TIGELAS, quantity: 1, customization: { id: a.id, claim_token: a.claim } }],
+      shipping_address: { kind: 'brasil', recipient: 'Marina', postal_code: '60175047', street: 'Rua A', number: '10', city: 'Fortaleza', state: 'CE' },
+      payment: { method: 'pix' },
+      expected_total: { amount: price + q.json.items[0].price.amount, currency: 'BRL' },
+    },
+  });
+  check('compra com Pix pelo preço combinado', order.status === 201 && order.json?.order?.id, order.json);
+  console.log('  … aguardando o Pix do sandbox (20 s)');
+  await sleep(21_000);
+  const pay = await call('GET', `/v1/checkout/orders/${order.json?.order?.id}/payment`, { token: mtk });
+  check('Pix pago', pay.json?.status === 'paid', pay.json);
+  const comanda = await call('GET', '/v1/orders/me/sales?group=a-fazer', { token: helena });
+  check('comanda com a personalização', JSON.stringify(comanda.json ?? {}).includes(a.id), comanda.json);
+  const after = await call('GET', `/v1/orders/customizations/${a.id}`, { token: mtk });
+  // Pago, o pedido "do seu jeito" se encerra com o motivo `paid`; a venda guarda a especificação.
+  check('pedido "do seu jeito" encerrado como pago', after.json?.status === 'closed' && JSON.stringify(after.json).includes('"paid"'), after.json);
+
+  // Recusa e vencimento.
+  const b = await create(2);
+  const decline = await call('POST', `/v1/orders/me/customization-requests/${b.id}/response`, {
+    token: helena, idem: uuid(), body: { decision: 'decline', decline_reason: 'no_schedule' },
+  });
+  check('a vitrine recusa', decline.status === 200, decline.json);
+  const c = await create(3);
+  const expire = await call('POST', `/dev/orders/customizations/${c.id}/expire`);
+  check('vencido pela rota de simulação', expire.status === 200, expire.json);
+  const closed = await call('GET', `/v1/orders/customizations/${c.id}`, { token: mtk });
+  check('o vencido fica encerrado', closed.json?.status === 'closed', closed.json);
+
+  // Recomeçar do zero.
+  const reset = await call('POST', '/dev/reset');
+  check('POST /dev/reset', reset.status === 200 && reset.json?.reset === true, reset.json);
+  // Com SACI_DEV_ASSISTANT_URL, a Caipora recomeça junto; sem ela, "off".
+  check('a Caipora recomeça junto (ou está desligada)', ['reset', 'off'].includes(reset.json?.assistant), reset.json);
+  const gone = await call('GET', `/v1/orders/customizations/${a.id}`, { token: (await login(BUYER_PHONE)).access_token });
+  check('o pedido some depois do reset', gone.status === 404, gone.json);
+}
 
 console.log(failures ? `\n\x1b[31m${failures} falha(s)\x1b[0m` : '\n\x1b[32mTudo certo.\x1b[0m');
 process.exit(failures ? 1 : 0);

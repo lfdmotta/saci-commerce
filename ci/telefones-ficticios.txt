@@ -1,0 +1,9 @@
+# Telefones fictícios aceitos pela varredura de dados pessoais
+# (ci/check-personal-data.mjs). Só números inventados para as contas de
+# exemplo e os testes; nenhum é de pessoa real. Um por linha, só os dígitos
+# contam (DDD e número, sem o +55).
+85 98888-7777   # Marina, conta de exemplo das sementes; textos de teste
+84 99876-5432   # textos de teste do mascaramento
+85 98765-1234   # conta de exemplo (saci-commerce)
+85 97777-5555   # roteiro de ponta a ponta (saci-commerce)
+11 98765-4321   # testes de normalização de telefone (saci-commerce)

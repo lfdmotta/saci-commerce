@@ -19,6 +19,8 @@ use saci_commerce_kit::types::{Image, Money};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::customization::Customization;
+
 /// Chaves da tabela.
 pub mod keys {
     /// Partição de um anúncio.
@@ -162,6 +164,10 @@ pub struct ListingRecord {
     /// Aceita personalização.
     #[serde(default)]
     pub customizable: bool,
+    /// Regras de personalização (história 08). Ficam guardadas mesmo com
+    /// `customizable` desligado, mas só valem com ele ligado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customization: Option<Customization>,
     /// Envia para o exterior.
     #[serde(default)]
     pub ships_abroad: bool,
@@ -230,6 +236,12 @@ impl ListingRecord {
         } else {
             None
         }
+    }
+
+    /// As regras de personalização que valem: só com `customizable` ligado.
+    #[must_use]
+    pub fn public_customization(&self) -> Option<&Customization> {
+        self.customization.as_ref().filter(|_| self.customizable)
     }
 
     /// Situação vista pela vitrine (`sold_out` quando publicado e sem estoque).
@@ -520,6 +532,10 @@ pub struct ListingDetail {
     pub category_path: String,
     /// Ficha técnica.
     pub attributes: Vec<NameValue>,
+    /// Regras de personalização (história 08). Só com a personalização ligada
+    /// e regras cadastradas; sem elas, a interface não oferece "Do seu jeito".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customization: Option<Customization>,
 }
 
 /// `SellerListing` (painel).
@@ -629,6 +645,7 @@ pub fn listing_detail(
                 value: a.display(),
             })
             .collect(),
+        customization: record.public_customization().cloned(),
     }
 }
 

@@ -1,0 +1,56 @@
+{
+  "_doc": "Avisos push do pedido de personalização (história 08, S-32). {vitrine}: nome público da vitrine; {prazo}: \"N dias úteis\"; {limite}: \"14 de dezembro, às 12h\" no horário de Brasília. Sem ponto de exclamação nem emoji.",
+  "requested": {
+    "title": "Pedido de personalização",
+    "body": "Um cliente pediu uma peça personalizada. Responda até {limite}"
+  },
+  "answered": {
+    "approved": {
+      "title": "O artesão aceitou o seu pedido",
+      "body": "Vale o preço e o prazo do anúncio. Pague até {limite}"
+    },
+    "price": {
+      "title": "O artesão propôs outro preço",
+      "body": "Veja e responda até {limite}"
+    },
+    "price_and_days": {
+      "title": "O artesão propôs outro preço e prazo",
+      "body": "Veja e responda até {limite}"
+    },
+    "days_more": {
+      "title": "{vitrine} tem uma novidade sobre o seu pedido",
+      "body": "A sua peça precisa de mais tempo: {prazo}. Veja e responda até {limite}"
+    },
+    "days_less": {
+      "title": "{vitrine} tem uma novidade sobre o seu pedido",
+      "body": "A sua peça pode ficar pronta em {prazo}. Veja e responda até {limite}"
+    },
+    "declined": {
+      "title": "O artesão não pode fazer esta peça",
+      "body": "O seu pedido de personalização foi encerrado. Nada foi cobrado."
+    }
+  },
+  "closed": {
+    "artisan_timeout": {
+      "title": "O artesão não respondeu a tempo",
+      "body": "O seu pedido de personalização foi encerrado. Nada foi cobrado."
+    },
+    "withdrawn": {
+      "title": "O artesão retirou a proposta",
+      "body": "O seu pedido de personalização foi encerrado. Nada foi cobrado."
+    },
+    "customer_timeout": {
+      "title": "Pedido de personalização vencido",
+      "body": "O cliente não respondeu a tempo, e o pedido foi encerrado."
+    },
+    "customer_declined_proposal": {
+      "title": "Proposta não aceita",
+      "body": "O cliente não aceitou a proposta, e o pedido foi encerrado."
+    },
+    "customer_cancelled": {
+      "title": "Pedido de personalização cancelado",
+      "body": "O cliente desistiu do pedido."
+    }
+  },
+  "months": ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+}

@@ -10,6 +10,12 @@
 //! A reescrita é o controle principal: nada do arquivo original (metadados,
 //! perfis, blocos extras, *payload* escondido) chega ao CDN, só os pixels.
 //! Fotos e capas saem em JPEG; logotipos em PNG (transparência).
+//!
+//! A imagem de personalização da Caipora (história 08) tem esteira própria,
+//! com o worker isolado do `saci-media-decoder` e saída privada: ver
+//! [`customization`].
+
+pub mod customization;
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -55,6 +61,8 @@ pub struct Pipeline {
     pub cdn: Arc<dyn ObjectStore>,
     /// Base pública do CDN (`https://cdn.saci.art.br`).
     pub cdn_base_url: String,
+    /// O worker da imagem de personalização.
+    pub decoder: customization::Decoder,
 }
 
 /// Uma variante pronta.
@@ -72,6 +80,9 @@ pub enum Verdict {
     Ready(String, u32, u32),
     /// Recusada, com o motivo do contrato.
     Rejected(&'static str),
+    /// Imagem de personalização guardada no armazenamento privado: largura e
+    /// altura da versão de produção.
+    Kept(u32, u32),
 }
 
 impl Pipeline {
@@ -90,7 +101,21 @@ impl Pipeline {
         if record.status == "ready" || record.status == "rejected" {
             return Ok(None);
         }
+        // Imagem de personalização apagada antes de a esteira chegar a ela.
+        if record
+            .customization
+            .as_ref()
+            .is_some_and(|c| c.stage == saci_media_api::customization::Stage::Discarded)
+        {
+            self.quarantine.delete(key).await?;
+            return Ok(None);
+        }
         self.media.mark_scanning(&record).await?;
+        if record.purpose == saci_media_api::customization::PURPOSE {
+            return Ok(Some(
+                self.process_customization(record, key, malware).await?,
+            ));
+        }
         let verdict = if malware == Some(true) {
             Verdict::Rejected("malware")
         } else {
@@ -111,6 +136,7 @@ impl Pipeline {
                 done.status = "rejected".into();
                 done.rejection_reason = Some((*reason).to_owned());
             }
+            Verdict::Kept(..) => {}
         }
         self.media.finish(done).await?;
         self.quarantine.delete(key).await?;
@@ -155,7 +181,7 @@ impl Pipeline {
 }
 
 /// Roda trabalho de CPU numa thread à parte e espera.
-fn tokio_blocking<T: Send + 'static>(
+pub(crate) fn tokio_blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Problem> {
     std::thread::spawn(work)

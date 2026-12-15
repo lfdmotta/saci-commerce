@@ -12,7 +12,12 @@
 //! esteira (`media-pipeline`) ganha `public_url` no CDN. Até lá, a tela usa a
 //! prévia local.
 //!
+//! A imagem de personalização da Caipora (história 08) tem um caminho próprio,
+//! por operações internas e com saída privada: ver [`customization`].
+//!
 //! Tabela `saci-<env>-media`: `UPL#<envio>`/`META` → [`UploadRecord`].
+
+pub mod customization;
 
 use std::sync::Arc;
 
@@ -22,7 +27,7 @@ use saci_commerce_kit::events;
 use saci_commerce_kit::http::{self, HttpResult, HttpService, Request, Response};
 use saci_commerce_kit::internal::{InternalHandler, payload, reply, unknown_op};
 use saci_commerce_kit::limits;
-use saci_commerce_kit::objects::{UploadGrant, UploadSigner};
+use saci_commerce_kit::objects::{ObjectStore, UploadGrant, UploadSigner, UrlSigner};
 use saci_commerce_kit::problem::{invalid, not_found, problem};
 use saci_commerce_kit::store::{DocumentStore, Item, StoreExt, WriteOp};
 use saci_commerce_kit::{BoxFut, Problem};
@@ -76,6 +81,12 @@ pub struct UploadRecord {
     pub rejection_reason: Option<String>,
     /// Criação.
     pub created_at: String,
+    /// Última mudança de guarda (imagem de personalização).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// O que é só da imagem de personalização (história 08).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customization: Option<customization::Custom>,
 }
 
 /// Chave do envio.
@@ -93,6 +104,10 @@ pub struct Media {
     pub signer: Arc<dyn UploadSigner>,
     /// Relógio.
     pub clock: Arc<dyn Clock>,
+    /// Armazenamento privado das imagens de personalização (nunca o CDN).
+    pub private: Arc<dyn ObjectStore>,
+    /// Endereços assinados de leitura do `files.` (`/customizations/*`).
+    pub files: Arc<dyn UrlSigner>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +207,8 @@ impl Media {
             height: None,
             rejection_reason: None,
             created_at: self.clock.rfc3339(),
+            updated_at: None,
+            customization: None,
         };
         // Envio que nunca chegou some sozinho em 1 dia.
         let item =
@@ -269,6 +286,9 @@ impl Media {
 impl InternalHandler for Media {
     fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
         Box::pin(async move {
+            if let Some(out) = self.customization_op(op, body.clone()).await {
+                return out;
+            }
             match op {
                 // `catalog` e `sellers`: estado dos envios citados num anúncio ou na vitrine.
                 "uploads_for_listing" => {

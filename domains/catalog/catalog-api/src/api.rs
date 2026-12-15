@@ -8,6 +8,7 @@
 //! | `POST /v1/catalog/me/listings` | `SELLER:anuncios` + `Idempotency-Key` | Anúncio novo |
 //! | `GET`/`PUT`/`DELETE /v1/catalog/me/listings/{id}` | `SELLER:anuncios` | Ler (com `ETag`), editar (`If-Match`), retirar |
 //! | `POST /v1/catalog/me/listings/{id}/pause`, `/resume` | `SELLER:anuncios` | Pausar e reativar |
+//! | `PUT /v1/catalog/me/listings/{id}/stock` | `SELLER:anuncios` | Ajuste direto do estoque disponível (história 08, S-33) |
 //!
 //! A busca, as listas filtradas, o diretório e as categorias (com contagem) são
 //! do `search-indexer`, que responde na mesma raiz.
@@ -31,6 +32,7 @@ use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::customization::{self, Customization, CustomizationWrite};
 use crate::model::{
     ArtisanRecord, AttributeSpec, AttributeValue, CategoryRecord, ListingRecord, ListingStatus,
     Photo, SellerListing, keys, listing_detail,
@@ -52,6 +54,14 @@ pub struct Catalog {
 /// Página do painel.
 const PAGE: usize = 24;
 
+/// Maior estoque de um anúncio.
+const MAX_STOCK: u32 = 9_999;
+
+/// `stock-changed` com o estoque atual (`StockChangedProblem`).
+fn stock_changed(current: u32) -> Problem {
+    problem("stock-changed").with_extension("current_stock", json!(current))
+}
+
 /// Corpo de `POST` e `PUT` (`ListingWrite`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListingWrite {
@@ -67,6 +77,9 @@ pub struct ListingWrite {
     attributes: Vec<WriteAttribute>,
     #[serde(default)]
     photo_upload_ids: Vec<String>,
+    /// Regras de personalização (história 08). Ausente na edição: as gravadas ficam.
+    #[serde(default)]
+    customization: Option<CustomizationWrite>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -122,6 +135,9 @@ impl Catalog {
             ("GET", ["v1", "catalog", "me", "listings", id]) => self.my_listing(req, id).await,
             ("PUT", ["v1", "catalog", "me", "listings", id]) => self.update(req, id).await,
             ("DELETE", ["v1", "catalog", "me", "listings", id]) => self.withdraw(req, id).await,
+            ("PUT", ["v1", "catalog", "me", "listings", id, "stock"]) => {
+                self.set_stock(req, id).await
+            }
             (
                 "POST",
                 [
@@ -250,8 +266,15 @@ impl Catalog {
             "quantity": record.quantity, "production_days": record.production_days,
             "customizable": record.customizable, "ships_abroad": record.ships_abroad,
             "attributes": attributes,
+            "customization": record.customization,
             "photos": record.photos.iter().map(|p| json!({ "photo_id": p.photo_id, "url": p.url })).collect::<Vec<_>>(),
         });
+        let mut body = body;
+        if record.customization.is_none()
+            && let Some(o) = body.as_object_mut()
+        {
+            o.remove("customization");
+        }
         Ok(Response::ok(&body).header("etag", &etag(version)))
     }
 
@@ -262,7 +285,7 @@ impl Catalog {
         let now = self.clock.epoch();
         let store = StoreIdempotency(Arc::clone(&self.store));
         idempotency::run(&store, req, &account, now, || async {
-            let category = self.validate(&write).await?;
+            let (category, rules) = self.validate(&write).await?;
             let photos = self.resolve_photos(&storefront, &write, &[]).await?;
             let id = saci_ids::Id::new(saci_ids::prefix::LISTING).to_string();
             let at = self.clock.rfc3339();
@@ -279,6 +302,7 @@ impl Catalog {
                 stock: write.quantity,
                 production_days: write.production_days,
                 customizable: write.customizable,
+                customization: rules.map(|r| Customization::next(None, r)),
                 ships_abroad: write.ships_abroad,
                 attributes: attributes(&write),
                 photos,
@@ -324,7 +348,7 @@ impl Catalog {
         let (mut record, version) = self.owned(&storefront, id).await?;
         require_if_match(req, version)?;
         let write: ListingWrite = req.json()?;
-        let category = self.validate(&write).await?;
+        let (category, rules) = self.validate(&write).await?;
         let photos = self
             .resolve_photos(&storefront, &write, &record.photos)
             .await?;
@@ -341,6 +365,10 @@ impl Catalog {
         record.price = write.price.clone();
         record.production_days = write.production_days;
         record.customizable = write.customizable;
+        // Sem o campo (apps antigos), as regras gravadas ficam como estão.
+        if let Some(new) = rules {
+            record.customization = Some(Customization::next(record.customization.as_ref(), new));
+        }
         record.ships_abroad = write.ships_abroad;
         record.attributes = attributes(&write);
         record.materials = materials(&write);
@@ -438,6 +466,77 @@ impl Catalog {
         }))
     }
 
+    /// Grava o estoque disponível pedido, se ainda é o que o artesão viu.
+    ///
+    /// Zero esgota sem pausar (`sold_out` é publicado sem estoque) e repor
+    /// devolve à venda quando não está pausado. As reservas em aberto não mudam:
+    /// o estoque já está descontado delas, e o `release` devolve o que for. A
+    /// `quantity` passa a ser o estoque novo, para a edição antiga por
+    /// `quantity` partir daqui.
+    async fn set_stock(&self, req: &Request, id: &str) -> HttpResult {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Adjustment {
+            stock: u32,
+            expected_stock: u32,
+        }
+        let storefront = auth::section(req, Section::Anuncios)?.to_owned();
+        let body: Adjustment = req.json()?;
+        for (field, n) in [
+            ("stock", body.stock),
+            ("expected_stock", body.expected_stock),
+        ] {
+            if n > MAX_STOCK {
+                return Err(invalid(field, "O estoque vai de 0 a 9.999."));
+            }
+        }
+        let (mut record, version) = self.owned(&storefront, id).await?;
+        if !matches!(
+            record.status,
+            ListingStatus::Published | ListingStatus::Paused
+        ) {
+            return Err(problem("invalid-state"));
+        }
+        if record.stock != body.expected_stock {
+            return Err(stock_changed(record.stock));
+        }
+        let changed = record.stock != body.stock;
+        record.stock = body.stock;
+        record.quantity = body.stock;
+        record.curated_badges.retain(|b| b != "peca-unica");
+        if record.quantity == 1 {
+            record.curated_badges.insert(0, "peca-unica".to_owned());
+        }
+        record.updated_at = self.clock.rfc3339();
+        let mut ops = vec![
+            WriteOp::replace(Item::new(keys::listing(id), keys::META, &record)?, version),
+            WriteOp::put(Item::new(
+                keys::storefront(&storefront),
+                format!("LST#{id}"),
+                &record.summary(),
+            )?),
+        ];
+        if changed {
+            ops.push(WriteOp::Publish(stock_event(&record)?));
+        }
+        if let Err(e) = self.store.write(ops).await {
+            return Err(match e {
+                // Uma venda ou reserva entrou entre a leitura e a escrita.
+                saci_commerce_kit::store::StoreError::Conflict => {
+                    let (now, _) = self.owned(&storefront, id).await?;
+                    stock_changed(now.stock)
+                }
+                other => other.into(),
+            });
+        }
+        Ok(Response::ok(&json!({
+            "listing_id": id,
+            "stock": record.stock,
+            "status": record.seller_status(),
+        }))
+        .header("etag", &etag(version + 1)))
+    }
+
     // --- apoio -----------------------------------------------------------------------------
 
     /// O anúncio, se existe, não foi retirado e é desta vitrine (senão, 404).
@@ -503,7 +602,12 @@ impl Catalog {
             .ok_or_else(|| invalid("category", "Escolha uma categoria da lista."))
     }
 
-    async fn validate(&self, write: &ListingWrite) -> Result<CategoryRecord, Problem> {
+    /// Valida o corpo e devolve a categoria e as regras de personalização
+    /// normalizadas (ainda sem a versão), quando vieram.
+    async fn validate(
+        &self,
+        write: &ListingWrite,
+    ) -> Result<(CategoryRecord, Option<Customization>), Problem> {
         let title_len = write.title.trim().chars().count();
         if !(3..=120).contains(&title_len) {
             return Err(invalid(
@@ -562,7 +666,12 @@ impl Catalog {
                 ));
             }
         }
-        self.category(&write.category).await
+        let rules = write
+            .customization
+            .as_ref()
+            .map(customization::validate)
+            .transpose()?;
+        Ok((self.category(&write.category).await?, rules))
     }
 
     /// Fotos novas (`upl_`, precisam estar prontas no `media`) e mantidas (`pho_`).
@@ -689,3 +798,7 @@ pub(crate) fn stock_event(record: &ListingRecord) -> Result<Event, Problem> {
         &json!({ "listing_id": record.id, "storefront_id": record.storefront_id, "stock": record.stock }),
     )
 }
+
+#[cfg(test)]
+#[path = "stock_tests.rs"]
+mod stock_tests;

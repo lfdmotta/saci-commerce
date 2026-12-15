@@ -22,13 +22,19 @@ data:
       kind: s3
       class: C2
       kms_key_class: C2
+    # Imagens de personalização (história 08): privado, lido só por files./customizations/*.
+    - name: saci-<env>-media-customizations-<conta>
+      kind: s3
+      class: C2
+      kms_key_class: C2
 logging:
   request_body: false
 events:
   publishes:
     - media.upload.ready.v1
     - media.upload.rejected.v1
-  consumes: []
+  consumes:
+    - orders.sale.delivered.v1
 slo:
   availability: 99.9
   latency_p99_ms: 300

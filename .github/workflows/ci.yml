@@ -34,6 +34,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: saci-commerce
+      - name: varredura de segredos
+        working-directory: saci-commerce
+        run: bash ci/check-secrets.sh
+      - name: varredura de CPF válido e telefone fora da lista de fictícios
+        working-directory: saci-commerce
+        run: node ci/check-personal-data.mjs
+      - name: cargo audit e cargo deny
+        working-directory: saci-commerce
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo audit
+          cargo deny check
       - name: rustfmt
         working-directory: saci-commerce
         run: cargo fmt --all -- --check

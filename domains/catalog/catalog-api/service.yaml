@@ -26,6 +26,8 @@ routes:
     access: SELLER:anuncios
   - route: POST /v1/catalog/me/listings/{listing_id}/resume
     access: SELLER:anuncios
+  - route: PUT /v1/catalog/me/listings/{listing_id}/stock
+    access: SELLER:anuncios
 data:
   stores:
     - name: saci-<env>-catalog

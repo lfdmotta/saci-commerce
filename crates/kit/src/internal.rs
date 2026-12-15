@@ -51,6 +51,30 @@ pub trait InternalHandler: Send + Sync + fmt::Debug {
     fn call<'a>(&'a self, op: &'a str, payload: Value) -> BoxFut<'a, Result<Value, Problem>>;
 }
 
+/// Uma função interna que atende só parte das operações do domínio: a
+/// função própria de quem vem de fora (a Caipora, história 08), para que o
+/// papel dele não alcance `mark_paid`, `reserve` e as demais. Operação fora
+/// da lista dá `forbidden` sem chegar ao domínio.
+#[derive(Debug, Clone)]
+pub struct Restricted {
+    /// O domínio.
+    pub inner: Arc<dyn InternalHandler>,
+    /// As operações atendidas.
+    pub ops: &'static [&'static str],
+}
+
+impl InternalHandler for Restricted {
+    fn call<'a>(&'a self, op: &'a str, payload: Value) -> BoxFut<'a, Result<Value, Problem>> {
+        if self.ops.contains(&op) {
+            return self.inner.call(op, payload);
+        }
+        Box::pin(async move {
+            tracing::warn!(%op, "operação interna fora da lista desta função");
+            Err(crate::problem::problem("forbidden"))
+        })
+    }
+}
+
 /// Quem faz chamadas internas.
 pub trait InternalClient: Send + Sync + fmt::Debug {
     /// Chama `op` no serviço `target` (`catalog`, `orders`, `kyc`...).
@@ -152,4 +176,66 @@ impl InternalClient for LocalInternal {
 #[must_use]
 pub fn unknown_op(target: &str, op: &str) -> Problem {
     internal(&format!("operação interna desconhecida: {target}.{op}"))
+}
+
+#[cfg(test)]
+mod restricted_tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::{Value, json};
+
+    use super::{InternalHandler, Restricted, reply};
+    use crate::{BoxFut, Problem};
+
+    #[derive(Debug, Default)]
+    struct Domain(Mutex<Vec<String>>);
+
+    impl InternalHandler for Domain {
+        fn call<'a>(&'a self, op: &'a str, _payload: Value) -> BoxFut<'a, Result<Value, Problem>> {
+            Box::pin(async move {
+                if let Ok(mut c) = self.0.lock() {
+                    c.push(op.to_owned());
+                }
+                reply(&json!({ "op": op }))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn so_as_operacoes_da_lista_chegam_ao_dominio() -> Result<(), String> {
+        let domain = Arc::new(Domain::default());
+        let r = Restricted {
+            inner: domain.clone(),
+            ops: &["create_customization"],
+        };
+        assert_eq!(
+            r.call("create_customization", json!({}))
+                .await
+                .map_err(|p| p.code)?["op"],
+            "create_customization"
+        );
+        for op in [
+            "mark_paid",
+            "",
+            "create_customization ",
+            "CREATE_CUSTOMIZATION",
+        ] {
+            assert_eq!(
+                r.call(op, json!({})).await.err().map(|p| p.code).as_deref(),
+                Some("forbidden"),
+                "{op:?}"
+            );
+        }
+        assert_eq!(
+            *domain.0.lock().map_err(|e| e.to_string())?,
+            ["create_customization"]
+        );
+        // Lista vazia: nada passa.
+        let none = Restricted {
+            inner: domain,
+            ops: &[],
+        };
+        assert!(none.call("create_customization", json!({})).await.is_err());
+        Ok(())
+    }
 }

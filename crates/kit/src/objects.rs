@@ -102,6 +102,25 @@ impl MemoryObjects {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Apaga tudo (o `POST /dev/reset` do servidor de desenvolvimento).
+    pub fn clear(&self) {
+        if let Ok(mut o) = self.objects.write() {
+            o.clear();
+        }
+    }
+
+    /// As chaves guardadas, em ordem (testes e páginas de desenvolvimento).
+    #[must_use]
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .objects
+            .read()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        keys.sort();
+        keys
+    }
 }
 
 impl ObjectStore for MemoryObjects {

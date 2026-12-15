@@ -22,11 +22,12 @@ saci-carrier-webhooks.workspace = true
 saci-checkout-saga.workspace = true
 saci-commerce-kit.workspace = true
 saci-export.workspace = true
-saci-commerce-sandbox.workspace = true
+saci-commerce-sandbox = { workspace = true, features = ["simulations"] }
 saci-customers-api.workspace = true
 saci-ids.workspace = true
 saci-media-api.workspace = true
 saci-media-pipeline.workspace = true
+saci-media-decoder.workspace = true
 saci-notifications-api.workspace = true
 saci-notifications-dispatcher.workspace = true
 saci-orders-api.workspace = true
@@ -38,6 +39,7 @@ saci-support-api.workspace = true
 saci-telemetry.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["net", "signal", "fs"] }
 tracing.workspace = true
 

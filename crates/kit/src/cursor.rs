@@ -56,6 +56,23 @@ impl CursorSigner {
         }
         String::from_utf8(value).map_err(|_| bad())
     }
+
+    /// Etiqueta HMAC de `value` no escopo, em hexadecimal (16 bytes).
+    ///
+    /// Serve para comprovantes que o servidor refaz sem guardar (o do pedido de
+    /// personalização, `cl_<etiqueta>`): quem guarda só o resumo
+    /// ([`sha256_hex`]) confere sem poder recriar o comprovante.
+    #[must_use]
+    pub fn tag(&self, scope: &str, value: &str) -> String {
+        let mac = hmac_sha256(&self.key, &[scope.as_bytes(), b"\0", value.as_bytes()]);
+        hex::encode(&mac[..16])
+    }
+}
+
+/// SHA-256 em hexadecimal minúsculo.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
 /// HMAC-SHA256 (RFC 2104) sobre partes concatenadas.
@@ -99,6 +116,21 @@ mod tests {
         );
         assert!(signer.decode("acc_2:/me/listings", &c).is_err());
         assert!(signer.decode("acc_1:/me/listings", "lixo").is_err());
+    }
+
+    #[test]
+    fn tag_e_estavel_por_escopo_e_chave() {
+        let a = CursorSigner::new(b"chave-a");
+        let b = CursorSigner::new(b"chave-b");
+        assert_eq!(a.tag("s", "cus_1"), a.tag("s", "cus_1"));
+        assert_eq!(a.tag("s", "cus_1").len(), 32);
+        assert_ne!(a.tag("s", "cus_1"), a.tag("t", "cus_1"));
+        assert_ne!(a.tag("s", "cus_1"), a.tag("s", "cus_2"));
+        assert_ne!(a.tag("s", "cus_1"), b.tag("s", "cus_1"));
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! | `EXPORTS_KMS_KEY` | A chave do bucket (SSM `/saci/<env>/privacy/exports/kms-key`) |
 //! | `CDN_BUCKET`, `CDN_BASE_URL` | O bucket e o endereço do CDN, para copiar as fotos e os vídeos publicados (`media/`) |
 //! | `FILES_BUCKET` | O bucket de `files.` (fotos de referência), reconhecido por `s3://` |
+//! | `CUSTOMIZATIONS_BUCKET`, `FILES_BASE_URL` | O bucket privado das imagens de personalização (história 08), reconhecido pelo endereço assinado `<FILES_BASE_URL>/customizations/…` |
 
 use std::sync::Arc;
 
@@ -32,6 +33,15 @@ pub fn export_target(config: &aws_config::SdkConfig) -> ExportTarget {
     let files_bucket = crate::env_or("FILES_BUCKET", "");
     if !files_bucket.is_empty() {
         resolvers.push(FileResolver::bucket(&files_bucket));
+    }
+    let customizations = crate::env_or("CUSTOMIZATIONS_BUCKET", "");
+    if !customizations.is_empty() {
+        let base = crate::env_or("FILES_BASE_URL", "https://files.saci.art.br");
+        resolvers.push(FileResolver::url(
+            &format!("{}/customizations/", base.trim_end_matches('/')),
+            &customizations,
+            "customizations/",
+        ));
     }
     ExportTarget {
         sink: Arc::new(S3Sink::new(

@@ -39,8 +39,12 @@ module "domain" {
     closure         = { role = "closure", description = "Anúncios da vitrine que sai do ar, volta ou é encerrada (história 40)", timeout_seconds = 60, tables_write = ["main"], invoke_internal = true }
     api             = { role = "api", description = "catalog-api: ficha, atributos e anúncios do artesão", tables_write = ["main"], invoke_internal = true }
     search          = { role = "search", description = "search-indexer: busca, listas, diretório e vitrine", memory_mb = 512, tables_read = ["search"], environment = { SEARCH_SNAPSHOT_SECS = "30" } }
-    internal        = { role = "internal", description = "Estoque e leituras do catálogo para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
-    search-internal = { role = "search-internal", description = "Reindexação da busca e a busca por filtros da Caipora (search_internal)", timeout_seconds = 300, memory_mb = 512, tables_read = ["main"], tables_write = ["search"], invoke_principals = var.assistant_callers }
+    internal        = { role = "internal", description = "Estoque e leituras do catálogo para outros domínios", tables_write = ["main"], invoke_internal = true }
+    search-internal = { role = "search-internal", description = "Reindexação da busca e a busca por filtros (search_internal)", timeout_seconds = 300, memory_mb = 512, tables_read = ["main"], tables_write = ["search"] }
+    # História 08: a Caipora tem funções próprias, que só atendem as operações dela
+    # (Restricted): o papel dela não reserva estoque nem reindexa.
+    assistant        = { role = "assistant", description = "Leituras da Caipora: public_listings e listing_details", tables_read = ["main"], invoke_principals = var.assistant_callers }
+    search-assistant = { role = "search-assistant", description = "Busca por filtros da Caipora (search_internal)", memory_mb = 512, tables_read = ["main", "search"], invoke_principals = var.assistant_callers }
     indexer         = { role = "indexer", description = "Projeção de busca a partir dos eventos do catálogo", timeout_seconds = 30, tables_read = ["main"], tables_write = ["search"] }
     artisans        = { role = "artisans", description = "Perfis do diretório a partir das vitrines", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
     relay           = { role = "relay", description = "Outbox do catálogo para o barramento", tables_read = ["main"] }
@@ -63,6 +67,7 @@ module "domain" {
     "DELETE /v1/catalog/me/listings/{listing_id}"      = { access = "user", function = "api" }
     "POST /v1/catalog/me/listings/{listing_id}/pause"  = { access = "user", function = "api" }
     "POST /v1/catalog/me/listings/{listing_id}/resume" = { access = "user", function = "api" }
+    "PUT /v1/catalog/me/listings/{listing_id}/stock"   = { access = "user", function = "api" }
   }
 
   subscriptions = {

@@ -52,7 +52,12 @@ async fn items(h: &SearchInternal, body: Value) -> Result<Vec<Value>, String> {
 async fn cada_filtro_e_respeitado() -> Result<(), String> {
     let h = handler().await?;
     let all = items(&h, json!({ "filters": {}, "limit": 50 })).await?;
-    assert_eq!(all.len(), 36);
+    let seeded = saci_catalog_api::seed::launch_json()
+        .map_err(|p| p.code)?
+        .get("listings")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    assert_eq!(all.len(), seeded);
 
     let cheap = items(
         &h,
@@ -97,7 +102,8 @@ async fn cada_filtro_e_respeitado() -> Result<(), String> {
         json!({ "filters": { "ready_to_ship": true }, "limit": 50 }),
     )
     .await?;
-    assert_eq!(ready.len(), 34);
+    // Todas menos as duas esgotadas das sementes.
+    assert_eq!(ready.len(), seeded - 2);
     assert!(ready.iter().all(|l| l["availability"] == "ready_to_ship"));
 
     let quick = items(
@@ -105,7 +111,7 @@ async fn cada_filtro_e_respeitado() -> Result<(), String> {
         json!({ "filters": { "max_production_days": 10 }, "limit": 50 }),
     )
     .await?;
-    assert_eq!(quick.len(), 34);
+    assert_eq!(quick.len(), seeded - 2);
 
     let one = all[1]["id"].clone();
     let by_id = items(&h, json!({ "filters": {}, "ids": [one], "limit": 5 })).await?;

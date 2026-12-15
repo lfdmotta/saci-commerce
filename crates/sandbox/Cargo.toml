@@ -11,6 +11,9 @@ publish.workspace = true
 default = []
 # Cliente interno das Lambdas com o sandbox (LocalStack e dev).
 aws = ["saci-commerce-kit/aws", "dep:aws-config"]
+# Simulações do servidor de desenvolvimento (história 08, S-42): só o
+# saci-commerce-dev liga; as Lambdas não têm esse código.
+simulations = []
 
 [dependencies]
 aws-config = { workspace = true, optional = true }

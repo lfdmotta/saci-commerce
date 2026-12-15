@@ -10,6 +10,8 @@ Dois jeitos de rodar o `saci-commerce` na máquina, com **o mesmo código Rust**
 | Dados | em memória, sementes a cada início | DynamoDB do LocalStack, sementes pela função `migrate` |
 | Identidade e pagamentos | sandbox em processo (`/v1/identity`, `/v1/payments`) | sandbox nas funções (tabela `saci-local-sandbox`); tokens emitidos com `saci-devtools` |
 
+O pedido "do seu jeito" (história 08) de ponta a ponta, com a Caipora e duas contas ao mesmo tempo: `saci-sume/ferramentas/ambiente-local/ambiente-local.md`, seção 10, e `subir-ambiente-local.ps1 -Caipora` (ou `-Caipora -SemChave`, sem o Gemini).
+
 ## Interface + back-end local (servidor de desenvolvimento)
 
 ```bash
@@ -41,7 +43,7 @@ Com o `saci-finance-dev` no ar (`task dev` no `saci-finance`, porta 8790), suba 
 Com o `saci-assistant-dev` no ar (`task dev` no `saci-assistant`, porta 8791; história 07), suba este servidor também com `SACI_DEV_ASSISTANT_URL=http://localhost:8791`:
 
 - `/v1/assistant/*` passa a ser repassado a ele **em fluxo**: cada evento do SSE chega à interface assim que sai de lá, sem esperar o fim da resposta. A conta conferida aqui vai em `x-saci-dev-account`; um `x-saci-dev-*` vindo do cliente é descartado.
-- O alvo interno `assistant` (`handoff_details`, o repasse para a vitrine) vai para `/internal/assistant` dele.
+- O alvo interno `assistant` (`handoff_details`, o repasse para a vitrine) continua no sandbox: a Caipora não implementa essa operação (ela encaminha ao atendimento por rota interna). Repassá-lo atrasava o barramento (P-48 da história 08).
 - Ele chama aqui, só de `127.0.0.1`, `POST /internal/catalog` (`public_listings`, `listing_details` e `search_internal`, este atendido pela busca), `POST /internal/orders` (`purchase_signals`) e `POST /internal/customers` (`favorite_ids`, `personalization`).
 - Os eventos que ele assina (`catalog.listing.*`, `catalog.stock.changed.v1`, `checkout.order.confirmed.v1`, `identity.privacy.execute.v1`) são entregues em `POST /dev/events` de lá, e os `assistant.*` dele entram aqui pelo mesmo caminho.
 
@@ -63,7 +65,7 @@ Senha de todas: `feira-de-exemplo`. Código de verificação (confirmação do c
 | --- | --- |
 | Final `0002` (ex.: `4000 0000 0000 0002`) | Recusado (402 `card-declined`) |
 | Qualquer outro válido (ex.: `4111 1111 1111 1111`) | Aprovado |
-| Pix | Pago automaticamente 20 s depois (a tela de Pix vê `paid` ao consultar) |
+| Pix | Pago automaticamente 20 s depois (a tela de Pix vê `paid` ao consultar); antes disso, `POST /dev/orders/{id}/pix/expire` vence o Pix |
 
 ### Outras simulações
 
@@ -72,6 +74,22 @@ Senha de todas: `feira-de-exemplo`. Código de verificação (confirmação do c
 | `POST /dev/assistant/handoffs` `{ "storefront_id", "first_name", "message" }` | A Caipora passar uma conversa para a vitrine (abre um chamado) |
 | `POST /dev/carrier/sandbox` `{ "event_id", "tracking_code", "status": "delivered" }` | A transportadora avisar uma entrega (assinado pelo servidor) |
 | `GET /dev/health` | Saúde |
+
+### Personalização de compras (história 08)
+
+Só de `127.0.0.1` (ou `::1`), mesmo com `SACI_DEV_BIND=0.0.0.0`. Detalhes em `src/simulations.rs`.
+
+| Rota | Para |
+| --- | --- |
+| `POST /dev/orders/customizations/{id}/expire` | Vencer agora o prazo do pedido (72 h do artesão ou 120 h de quem pediu): fecha, apaga a imagem e avisa o outro lado |
+| `POST /dev/orders/customizations/sweep` | Rodar agora a varredura de 15 minutos |
+| `GET /dev/notifications?account=<id>` | Os últimos avisos (até 200) que sairiam para a conta, do mais novo ao mais antigo |
+| `POST /dev/orders/{id}/pix/expire` | Vencer o Pix do pedido no sandbox (com `SACI_DEV_PAYMENTS_URL`, use a rota igual do `saci-payments-dev`) |
+| `POST /dev/reset` | Apagar tudo e aplicar as sementes de novo; com `SACI_DEV_ASSISTANT_URL`, também o `POST /dev/reset` do `saci-assistant-dev` (conversas, rascunhos e imagens). A resposta diz `assistant`: `reset`, `failed` ou `off` |
+
+- Cada conta ganha um **aparelho virtual** (as de exemplo ao subir; as novas no primeiro pedido com sessão): os avisos passam pelo enviador do sandbox, que só os registra, e aparecem em `GET /dev/notifications`.
+- `SACI_DEV_TODAY=2026-12-24` faz `orders` e `checkout` começarem nesse dia, na hora atual: prazos em dias úteis (calendário da ANBIMA) perto de feriados. Com essa data, a postagem de 12 dias úteis de produção cai em 15/01/2027, sem contar o 25/12 e o 1º/01.
+- Com `SACI_DEV_ASSISTANT_URL`, o `saci-assistant-dev` também chama o alvo `media` daqui (envio e conferência da imagem); as imagens saem por `/dev/files/customizations/…` com endereço assinado de 5 minutos.
 
 Compra (#35): sem conta, o contato é confirmado antes de pagar (`POST /v1/identity/guest-contact-verifications` e `/{id}/confirm`, código `123456`); sem isso, `contact-verification-required`. Com `SACI_DEV_IDENTITY_URL`, o `saci-identity-dev` manda os eventos `identity.*` para o `POST /dev/events` daqui, e é assim que os pedidos de visitante chegam à conta.
 
