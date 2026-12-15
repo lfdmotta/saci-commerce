@@ -112,6 +112,11 @@ impl Bridge {
         &self.host
     }
 
+    /// Os endereços do outro servidor, IPv4 antes do IPv6 (ver [`ipv4_first`]).
+    pub(crate) fn addrs(&self) -> Result<Vec<std::net::SocketAddr>, String> {
+        ipv4_first(&self.host)
+    }
+
     /// `POST` de um JSON (eventos para o outro servidor).
     pub(crate) async fn post_json(&self, target: &str, body: &[u8]) -> Result<u16, String> {
         let headers = [("content-type".to_owned(), "application/json".to_owned())];
@@ -120,7 +125,7 @@ impl Bridge {
 
     /// A chave pública (ponto não comprimido) das sessões do `saci-identity-dev`.
     pub(crate) fn session_public_key(&self) -> Result<Vec<u8>, String> {
-        let mut stream = std::net::TcpStream::connect(&self.host).map_err(|e| {
+        let mut stream = std::net::TcpStream::connect(&*self.addrs()?).map_err(|e| {
             format!("saci-identity-dev não responde em {}: {e} (suba-o antes: `task dev` no saci-identity)", self.host)
         })?;
         stream
@@ -159,9 +164,10 @@ impl Bridge {
     ) -> Result<Raw, String> {
         // Cliente bloqueante numa thread própria: sem dependência nova no tokio.
         let host = self.host.clone();
+        let addrs = self.addrs()?;
         let bytes = request_bytes(method, &host, target, headers, body);
         tokio::task::spawn_blocking(move || {
-            let mut stream = std::net::TcpStream::connect(&host)
+            let mut stream = std::net::TcpStream::connect(&*addrs)
                 .map_err(|e| format!("saci-identity-dev: {e}"))?;
             stream.write_all(&bytes).map_err(|e| e.to_string())?;
             let mut raw = Vec::new();
@@ -189,6 +195,23 @@ impl Bridge {
             );
         }
     }
+}
+
+/// Resolve `host:porta` com os endereços IPv4 primeiro.
+///
+/// Os servidores de desenvolvimento escutam em `127.0.0.1`, e `localhost`
+/// resolve primeiro para `::1`. No Windows, a conexão recusada em `::1` só
+/// volta depois de uns 2 s, e o `TcpStream::connect` tenta os endereços na
+/// ordem: cada evento entregue à Caipora travava o barramento local por 2 s
+/// (P-48 da história 08).
+pub(crate) fn ipv4_first(host: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    use std::net::ToSocketAddrs as _;
+    let mut addrs: Vec<std::net::SocketAddr> = host
+        .to_socket_addrs()
+        .map_err(|e| format!("{host}: {e}"))?
+        .collect();
+    addrs.sort_by_key(std::net::SocketAddr::is_ipv6);
+    Ok(addrs)
 }
 
 /// Um alvo interno do `saci-identity-dev`.
@@ -328,5 +351,19 @@ impl saci_commerce_kit::events::Consumer for ExportedForward {
                 Err(e) => Err(saci_commerce_kit::events::ConsumeError::Retry(e)),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod ipv4_first_tests {
+    use super::ipv4_first;
+
+    #[test]
+    fn localhost_tenta_o_ipv4_antes() -> Result<(), String> {
+        let addrs = ipv4_first("localhost:8791")?;
+        let first = addrs.first().ok_or("localhost sem endereço")?;
+        assert!(first.is_ipv4(), "{addrs:?}");
+        assert!(addrs.iter().all(|a| a.port() == 8791));
+        Ok(())
     }
 }

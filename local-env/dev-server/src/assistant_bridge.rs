@@ -7,7 +7,7 @@
 //! | O quê | Como |
 //! | --- | --- |
 //! | `/v1/assistant/*` | Repassado ao `saci-assistant-dev` **em fluxo**: cada pedaço do SSE segue para o cliente assim que chega, sem esperar o fim. A conta conferida aqui vai em `x-saci-dev-account` |
-//! | Alvo interno `assistant` (`handoff_details`) | `POST /internal/assistant` no `saci-assistant-dev` |
+//! | Alvo interno `assistant` (`handoff_details`) | Continua no sandbox: a Caipora não implementa a operação (P-48 da história 08) |
 //! | `catalog` (`public_listings`, `listing_details`, `search_internal`), `orders` (`purchase_signals`, `create_customization`), `customers` (`favorite_ids`, `personalization`), `media` (envio e conferência da imagem de personalização, história 08) | O assistant chama `POST /internal/{alvo}` daqui (só de `127.0.0.1`) |
 //! | Eventos que o assistant assina | [`AssistantEvents`] entrega em `POST /dev/events` de lá |
 //! | `assistant.*` | O assistant os entrega em `POST /dev/events` daqui |
@@ -75,7 +75,7 @@ impl AssistantBridge {
     /// Repassa o pedido (já autenticado aqui) e devolve a resposta **sem
     /// bufferizar o corpo**: o `Incoming` de lá vira o corpo daqui.
     pub(crate) async fn forward(&self, req: &Request) -> Result<hyper::Response<Body>, String> {
-        let stream = TcpStream::connect(&self.host).await.map_err(|e| {
+        let stream = TcpStream::connect(&*self.bridge.addrs()?).await.map_err(|e| {
             format!(
                 "saci-assistant-dev não responde em {}: {e} (suba-o antes: `task dev` no saci-assistant)",
                 self.host

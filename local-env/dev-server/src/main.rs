@@ -24,7 +24,7 @@
 //! | `SACI_DEV_BIND` | `127.0.0.1` | Interface de rede (use `0.0.0.0` para o celular na mesma rede) |
 //! | `SACI_DEV_IDENTITY_URL` | — | Usa o `saci-identity-dev` (`http://localhost:8788`) no lugar do sandbox de `identity` e `kyc` (`identity_bridge.rs`) |
 //! | `SACI_DEV_FINANCE_URL` | — | Usa o `saci-finance-dev` (`http://localhost:8790`): `/v1/finance`, `sale_payment`, eventos e `POST /internal/orders` para ele (`finance_bridge.rs`) |
-//! | `SACI_DEV_ASSISTANT_URL` | — | Usa o `saci-assistant-dev` (`http://localhost:8791`), a Caipora: `/v1/assistant` em fluxo (SSE), `handoff_details`, eventos e `POST /internal/{catalog,orders,customers}` para ele (`assistant_bridge.rs`) |
+//! | `SACI_DEV_ASSISTANT_URL` | — | Usa o `saci-assistant-dev` (`http://localhost:8791`), a Caipora: `/v1/assistant` em fluxo (SSE), eventos e `POST /internal/{catalog,orders,customers,media}` para ele (o `handoff_details` fica no sandbox) (`assistant_bridge.rs`) |
 //! | `SACI_DEV_PAYMENTS_URL` | — | Usa o `saci-payments-dev` (`http://localhost:8789`) no lugar do sandbox de `payments`: `/v1/payments`, cobrança, Pix e eventos (`payments_bridge.rs`) |
 //! | `SACI_DEV_TODAY` | — | Data de partida (`AAAA-MM-DD`) do relógio de `orders` e `checkout`, para ver prazos em dias úteis perto de feriados (`simulations.rs`) |
 //! | `RUST_LOG` | `info` | Nível de log |

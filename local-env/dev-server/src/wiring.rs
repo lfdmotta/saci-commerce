@@ -214,11 +214,13 @@ pub(crate) fn build(public_url: &str) -> Result<(App, Worker), String> {
     if let Some(bridge) = &finance_bridge {
         bridge.register_targets(&local, &["finance"]);
     }
-    // Com SACI_DEV_ASSISTANT_URL, o alvo interno assistant é o saci-assistant de verdade.
+    // Com SACI_DEV_ASSISTANT_URL, a Caipora de verdade atende /v1/assistant e
+    // chama os alvos internos daqui. O alvo interno `assistant` continua no
+    // sandbox: a Caipora não implementa `handoff_details` (ela encaminha ao
+    // atendimento por rota interna, decisão D4 da história 07), e repassá-lo
+    // fazia o support-handoffs tentar de novo e atrasar o barramento (P-48 da
+    // história 08).
     let assistant_bridge = crate::assistant_bridge::from_env()?;
-    if let Some(a) = &assistant_bridge {
-        a.bridge.register_targets(&local, &["assistant"]);
-    }
     let session_public_key = match &identity_bridge {
         Some(bridge) => bridge.session_public_key()?,
         None => session_key.public_key(),

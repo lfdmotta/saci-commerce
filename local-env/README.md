@@ -43,7 +43,7 @@ Com o `saci-finance-dev` no ar (`task dev` no `saci-finance`, porta 8790), suba 
 Com o `saci-assistant-dev` no ar (`task dev` no `saci-assistant`, porta 8791; história 07), suba este servidor também com `SACI_DEV_ASSISTANT_URL=http://localhost:8791`:
 
 - `/v1/assistant/*` passa a ser repassado a ele **em fluxo**: cada evento do SSE chega à interface assim que sai de lá, sem esperar o fim da resposta. A conta conferida aqui vai em `x-saci-dev-account`; um `x-saci-dev-*` vindo do cliente é descartado.
-- O alvo interno `assistant` (`handoff_details`, o repasse para a vitrine) vai para `/internal/assistant` dele.
+- O alvo interno `assistant` (`handoff_details`, o repasse para a vitrine) continua no sandbox: a Caipora não implementa essa operação (ela encaminha ao atendimento por rota interna). Repassá-lo atrasava o barramento (P-48 da história 08).
 - Ele chama aqui, só de `127.0.0.1`, `POST /internal/catalog` (`public_listings`, `listing_details` e `search_internal`, este atendido pela busca), `POST /internal/orders` (`purchase_signals`) e `POST /internal/customers` (`favorite_ids`, `personalization`).
 - Os eventos que ele assina (`catalog.listing.*`, `catalog.stock.changed.v1`, `checkout.order.confirmed.v1`, `identity.privacy.execute.v1`) são entregues em `POST /dev/events` de lá, e os `assistant.*` dele entram aqui pelo mesmo caminho.
 
