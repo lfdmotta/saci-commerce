@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 
 pub mod export;
 pub mod privacy;
+pub mod rules;
 
 /// Chamados por página.
 const PAGE: usize = 20;
