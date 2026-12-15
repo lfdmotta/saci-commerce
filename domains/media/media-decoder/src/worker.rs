@@ -62,7 +62,11 @@ pub fn process(bytes: &[u8], content_type: &str, limits: &Limits) -> Result<Outp
     let image = decode(bytes, kind, limits)?;
     let (versions, model) = versions(&image)?;
     drop(image);
-    let qr_code = scan(&model)?;
+    let qr_code = if limits.check_qr {
+        scan(&model)?
+    } else {
+        QrOutcome::None
+    };
     Ok(Output {
         measures: measure(&model),
         versions,
@@ -227,6 +231,8 @@ fn limit_args(content_type: &str, limits: &Limits) -> Vec<String> {
         limits.memory_bytes.to_string(),
         "--timeout-ms".into(),
         limits.timeout.as_millis().to_string(),
+        "--check-qr".into(),
+        limits.check_qr.to_string(),
     ]
 }
 
@@ -245,6 +251,7 @@ fn parse_args(args: &[String]) -> Option<(String, Limits)> {
             min_side: value("--min-side")?.parse().ok()?,
             memory_bytes: value("--memory")?.parse().ok()?,
             timeout: Duration::from_millis(value("--timeout-ms")?.parse().ok()?),
+            check_qr: value("--check-qr")?.parse().ok()?,
         },
     ))
 }
@@ -540,6 +547,7 @@ mod tests {
             min_side: 6,
             memory_bytes: 7,
             timeout: Duration::from_millis(8),
+            check_qr: false,
         };
         let args = limit_args("image/png", &l);
         assert_eq!(parse_args(&args), Some(("image/png".into(), l)));

@@ -12,7 +12,7 @@
  *   (SSM `/saci/<env>/edge/bucket/cdn`), servido por `cdn.saci.art.br`;
  * - **personalização** (história 08, S-17): balde privado
  *   `saci-<env>-media-customizations-<conta>` com chave KMS própria, nunca o CDN.
- *   As versões ficam em `customizations/{pending,orders,delivered}/`, com prazo
+ *   As versões ficam em `customizations/{pending,orders,delivered,cases}/`, com prazo
  *   por prefixo (10 dias; 1.827 dias). Leitura só pela distribuição de `files.`
  *   (`/customizations/*`, URL assinada de 5 minutos), na rota do saci-boiuna.
  */
@@ -65,6 +65,7 @@ variable "customization_expirations" {
     "customizations/pending/"   = 10
     "customizations/orders/"    = 1827
     "customizations/delivered/" = 1827
+    "customizations/cases/"     = 1827
   }
 }
 

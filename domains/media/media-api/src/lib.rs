@@ -18,6 +18,7 @@
 //! Tabela `saci-<env>-media`: `UPL#<envio>`/`META` → [`UploadRecord`].
 
 pub mod customization;
+pub mod evidence;
 
 use std::sync::Arc;
 
@@ -287,6 +288,9 @@ impl InternalHandler for Media {
     fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
         Box::pin(async move {
             if let Some(out) = self.customization_op(op, body.clone()).await {
+                return out;
+            }
+            if let Some(out) = self.evidence_op(op, body.clone()).await {
                 return out;
             }
             match op {

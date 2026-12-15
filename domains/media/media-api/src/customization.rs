@@ -11,6 +11,7 @@
 //! | `pending/` | Conferida, sem compra | 10 dias |
 //! | `orders/` | Compra criada | 5 anos, ou até a entrega |
 //! | `delivered/` | Venda entregue | 1.827 dias desde a entrega |
+//! | `cases/` | Foto de evidência do atendimento (módulo [`crate::evidence`]) | 1.827 dias |
 //!
 //! Cada imagem tem três versões PNG: `production` (até 3.840 px, para o
 //! artesão), `preview` (800 px, para as telas) e `model` (1.024 px, até 1 MB,
@@ -58,6 +59,8 @@ pub enum Stage {
     Orders,
     /// Venda entregue.
     Delivered,
+    /// Evidência de um atendimento (história 09).
+    Cases,
     /// Apagada.
     Discarded,
 }
@@ -70,6 +73,7 @@ impl Stage {
             Self::Pending => Some("pending"),
             Self::Orders => Some("orders"),
             Self::Delivered => Some("delivered"),
+            Self::Cases => Some("cases"),
             Self::Quarantine | Self::Discarded => None,
         }
     }
@@ -213,6 +217,9 @@ pub const ASSISTANT_OPS: &[&str] = &[
     "customization_upload_status",
     "customization_image",
     "discard_customization_image",
+    // História 09: as fotos de evidência (`evidence::ASSISTANT_OPS`).
+    "create_case_upload",
+    "case_upload_status",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -605,7 +612,9 @@ impl Media {
     /// Registra o resultado da esteira para uma imagem de personalização. Não
     /// publica evento: quem espera (o `assistant`) pergunta a situação.
     pub async fn finish_customization(&self, record: UploadRecord) -> Result<(), Problem> {
-        let ttl = if record.status == "ready" {
+        let ttl = if record.status == "ready" && record.purpose == crate::evidence::PURPOSE {
+            KEEP_SECS
+        } else if record.status == "ready" {
             PENDING_SECS
         } else {
             86_400

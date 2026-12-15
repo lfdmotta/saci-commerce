@@ -111,7 +111,10 @@ impl Pipeline {
             return Ok(None);
         }
         self.media.mark_scanning(&record).await?;
-        if record.purpose == saci_media_api::customization::PURPOSE {
+        if matches!(
+            record.purpose.as_str(),
+            saci_media_api::customization::PURPOSE | saci_media_api::evidence::PURPOSE
+        ) {
             return Ok(Some(
                 self.process_customization(record, key, malware).await?,
             ));
