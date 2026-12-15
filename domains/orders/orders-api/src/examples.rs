@@ -28,21 +28,38 @@ pub struct Example {
     pub number: String,
 }
 
-/// Uma situação: nome, situação da venda, dias desde a última mudança e se a
-/// peça é personalizada.
-struct Situation(&'static str, &'static str, i64, bool);
+/// A peça de um pedido de exemplo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// Sem personalização.
+    Common,
+    /// Personalizada, com a produção por começar.
+    Custom,
+    /// Personalizada, com a produção começada.
+    CustomStarted,
+}
+use Piece::{Common, Custom, CustomStarted};
 
-const TABLE: [Situation; 10] = [
-    Situation("aguardando-pagamento", st::PENDING_PAYMENT, 0, false),
-    Situation("pago", st::AWAITING_SHIPMENT, 1, false),
-    Situation("em-producao", st::IN_PRODUCTION, 2, false),
-    Situation("personalizado-em-producao", st::IN_PRODUCTION, 2, true),
-    Situation("enviado", st::SHIPPED, 2, false),
-    Situation("atrasado", st::SHIPPED, 30, false),
-    Situation("entregue-hoje", st::DELIVERED, 0, false),
-    Situation("entregue-ha-7-dias", st::DELIVERED, 7, false),
-    Situation("entregue-ha-8-dias", st::DELIVERED, 8, false),
-    Situation("personalizado-entregue", st::DELIVERED, 2, true),
+/// Uma situação: nome, situação da venda, dias desde a última mudança e a peça.
+struct Situation(&'static str, &'static str, i64, Piece);
+
+const TABLE: [Situation; 11] = [
+    Situation("aguardando-pagamento", st::PENDING_PAYMENT, 0, Common),
+    Situation("pago", st::AWAITING_SHIPMENT, 1, Common),
+    Situation("em-producao", st::IN_PRODUCTION, 2, Common),
+    Situation(
+        "personalizado-em-producao",
+        st::IN_PRODUCTION,
+        2,
+        CustomStarted,
+    ),
+    Situation("enviado", st::SHIPPED, 2, Common),
+    Situation("atrasado", st::SHIPPED, 30, Common),
+    Situation("entregue-hoje", st::DELIVERED, 0, Common),
+    Situation("entregue-ha-7-dias", st::DELIVERED, 7, Common),
+    Situation("entregue-ha-8-dias", st::DELIVERED, 8, Common),
+    Situation("personalizado-entregue", st::DELIVERED, 2, CustomStarted),
+    Situation("personalizado-pago", st::IN_PRODUCTION, 0, Custom),
 ];
 
 /// Os nomes das situações, na ordem em que são criadas.
@@ -60,9 +77,9 @@ pub async fn create(orders: &Orders, account: &str, batch: u32) -> Result<Vec<Ex
     let address = demo_address()?;
     let now = orders.clock.now();
     let mut out = Vec::with_capacity(TABLE.len());
-    for (n, Situation(name, status, days, customized)) in TABLE.iter().enumerate() {
+    for (n, Situation(name, status, days, piece)) in TABLE.iter().enumerate() {
         let changed = now - Duration::days(*days);
-        let listing = if *status == st::IN_PRODUCTION && !customized {
+        let listing = if *status == st::IN_PRODUCTION && *piece == Common {
             JARRAS
         } else {
             TIGELAS
@@ -86,7 +103,7 @@ pub async fn create(orders: &Orders, account: &str, batch: u32) -> Result<Vec<Ex
             }],
         };
         purchase(orders, &p, &address, |sale| {
-            finish(sale, changed, *customized);
+            finish(sale, changed, *piece);
         })
         .await?;
         out.push(Example {
@@ -98,13 +115,13 @@ pub async fn create(orders: &Orders, account: &str, batch: u32) -> Result<Vec<Ex
     Ok(out)
 }
 
-/// O que a compra de exemplo comum não tem: a previsão de entrega e a
-/// personalização com a produção já começada.
-fn finish(sale: &mut SaleRecord, changed: OffsetDateTime, customized: bool) {
+/// O que a compra de exemplo comum não tem: a previsão de entrega, a
+/// personalização e o início da produção.
+fn finish(sale: &mut SaleRecord, changed: OffsetDateTime, piece: Piece) {
     if sale.status != st::PENDING_PAYMENT {
         sale.shipping.estimated_delivery = Some(rfc3339(changed + Duration::days(9)));
     }
-    if customized {
+    if piece != Common {
         for item in &mut sale.items {
             item.customization = Some(json!({
                 "customization_id": saci_ids::Id::new("cus").to_string(),
@@ -113,6 +130,8 @@ fn finish(sale: &mut SaleRecord, changed: OffsetDateTime, customized: bool) {
                 "agreed_days": 15,
             }));
         }
+    }
+    if piece == CustomStarted {
         let storefront = sale.storefront_id.clone();
         sale.mark_production(&storefront, &rfc3339(changed));
     }

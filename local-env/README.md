@@ -97,7 +97,7 @@ KYC do sandbox (como o `kyc-gateway` do `saci-identity`, ADR 0010: a conferênci
 
 ### Atendimento a quem compra (história 09)
 
-Ao subir (e no `POST /dev/reset`), a Marina ganha **um pedido de cada situação**, com números `4900NN` e datas contadas de agora: aguardando pagamento, pago, em produção, personalizado em produção, enviado, atrasado, entregue hoje, há 7 dias e há 8 dias, e personalizado entregue. Todos do Ateliê Barro Vivo, para a Helena ver o outro lado. Só de `127.0.0.1`. Detalhes em `src/support_simulations.rs`.
+Ao subir (e no `POST /dev/reset`), a Marina ganha **um pedido de cada situação**, com números `4900NN` e datas contadas de agora: aguardando pagamento, pago, em produção, personalizado em produção, enviado, atrasado, entregue hoje, há 7 dias e há 8 dias, personalizado entregue e personalizado pago, com a produção por começar. Todos do Ateliê Barro Vivo, para a Helena ver o outro lado. Só de `127.0.0.1`. Detalhes em `src/support_simulations.rs`.
 
 | Rota | Para |
 | --- | --- |
@@ -113,6 +113,7 @@ Ao subir (e no `POST /dev/reset`), a Marina ganha **um pedido de cada situação
 - O relógio só anda para a frente, e só o de `orders`, `checkout` e `support`. Sessões, envio de imagens e o `saci-finance-dev` seguem a hora de verdade. `POST /dev/reset` não o volta: reinicie o servidor.
 - O arquivo `regras.yaml` é relido quando muda, sem reiniciar.
 - Um evento que um consumidor ainda não pode tratar volta à fila local até 5 vezes, como no SQS.
+- Integração sem modelo, por critério de aceitação (prazos, aceite com o payments fora, 1.000 protocolos em paralelo, cancelar x enviar, regras recarregadas, repasse retido): `node local-env/scripts/atendimento-e2e.mjs`. Sobe os servidores em portas próprias (18787 a 18791); compile antes os dev do `saci-commerce`, do `saci-payments` e do `saci-finance`.
 - A jornada inteira (compra, protocolo, aceite, postagem, estorno, repasse), com o `saci-payments-dev`, o `saci-finance-dev` e a Caipora: `node local-env/aceitacao/atendimento.mjs fake`, no `saci-assistant`.
 
 ### Teste ponta a ponta

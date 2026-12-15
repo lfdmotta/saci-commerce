@@ -308,11 +308,12 @@ async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> R
     // Operações internas para outros servidores de desenvolvimento (só da máquina).
     // `orders` para o saci-finance-dev; `sellers`, `orders` e `support` para a
     // pré-conferência e a reativação da exclusão de conta no saci-identity-dev
-    // (história 40).
+    // (história 40); `support` e `media` também para o roteiro do atendimento
+    // (`local-env/scripts/atendimento-e2e.mjs`).
     if let Some(target) = path.strip_prefix("/internal/")
         && peer.ip().is_loopback()
         && ((target == "orders" && app.finance.is_some())
-            || matches!(target, "sellers" | "orders" | "support")
+            || matches!(target, "sellers" | "orders" | "support" | "media")
             || (app.assistant.is_some() && assistant_bridge::serves(target)))
     {
         return internal_call(app, target, &request).await;
