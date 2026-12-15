@@ -9,6 +9,7 @@
 //! | `reserve` | `checkout` | Prende o estoque do pedido, com escrita condicional (peça única não sai duas vezes) |
 //! | `commit` | `checkout` | Confirma a reserva (o estoque já foi descontado) |
 //! | `release` | `checkout` | Devolve o estoque de um pedido não pago |
+//! | `restock` | `orders` | Devolve ao estoque a peça de uma venda cancelada (história 09, S-19) |
 //! | `public_listings` | `customers` (favoritos), `assistant` (Caipora) | Anúncios públicos por id, sem patrocínio (D8 da história 07) |
 //! | `listing_details` | `assistant` (Caipora) | A ficha pública por id (descrição e atributos), sem patrocínio |
 //! | `active_listings` | `sellers` (painel) | Quantas peças publicadas a vitrine tem |
@@ -17,7 +18,7 @@
 //! desconta nem devolve duas vezes.
 
 use saci_commerce_kit::internal::{InternalHandler, payload, reply, unknown_op};
-use saci_commerce_kit::problem::problem;
+use saci_commerce_kit::problem::{invalid, not_found, problem};
 use saci_commerce_kit::store::{Expect, Item, StoreError, StoreExt, WriteOp};
 use saci_commerce_kit::types::Money;
 use saci_commerce_kit::{BoxFut, Problem};
@@ -67,6 +68,13 @@ pub struct CheckoutItem {
     pub cover_url: Option<String>,
     /// Envia ao exterior.
     pub ships_abroad: bool,
+    /// Bem durável (prazo de reclamação de 90 dias, história 09). Na dúvida, sim.
+    #[serde(default = "yes")]
+    pub durable: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +93,18 @@ struct Reserve {
 fn default_ttl() -> u64 {
     2 * 3600
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restock {
+    listing_id: String,
+    quantity: u32,
+    resolution_id: String,
+}
+
+/// Por quanto tempo uma devolução ao estoque é lembrada: bem mais que qualquer
+/// repetição do atendimento.
+const RESTOCK_MEMORY_SECS: u64 = 90 * 86_400;
 
 #[derive(Debug, Deserialize)]
 struct OrderRef {
@@ -121,6 +141,11 @@ impl InternalHandler for Catalog {
                     self.release(&payload::<OrderRef>(body)?.order_id).await?;
                     reply(&json!({}))
                 }
+                "restock" => {
+                    let r: Restock = payload(body)?;
+                    let restocked = self.restock(&r).await?;
+                    reply(&json!({ "listing_id": r.listing_id, "restocked": restocked }))
+                }
                 "active_listings" => {
                     let id = payload::<StorefrontRef>(body)?.storefront_id;
                     let index = self
@@ -147,6 +172,7 @@ impl InternalHandler for Catalog {
 
 impl Catalog {
     async fn checkout_items(&self, items: Vec<ItemRequest>) -> Result<Vec<CheckoutItem>, Problem> {
+        let categories = self.categories().await?;
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             let Some((r, _)) = self
@@ -166,6 +192,7 @@ impl Catalog {
                     production_days: 0,
                     cover_url: None,
                     ships_abroad: false,
+                    durable: true,
                 });
                 continue;
             };
@@ -182,9 +209,60 @@ impl Catalog {
                 production_days: r.production_days,
                 cover_url: r.photos.first().map(|p| p.url.clone()),
                 ships_abroad: r.ships_abroad,
+                durable: !categories
+                    .iter()
+                    .any(|c| c.slug == r.category && c.non_durable),
             });
         }
         Ok(out)
+    }
+
+    /// Devolve ao estoque a peça de uma venda cancelada. Uma vez por resolução e
+    /// anúncio: repetir responde `false` e não soma. Vale também para anúncio
+    /// pausado ou retirado, que continua fora da feira.
+    async fn restock(&self, r: &Restock) -> Result<bool, Problem> {
+        if r.quantity == 0 || r.quantity > 999 {
+            return Err(invalid("quantity", "De 1 a 999 peças."));
+        }
+        let mark = format!("RESTOCK#{}", r.resolution_id);
+        for _ in 0..5 {
+            if self.store.get(&mark, &r.listing_id).await?.is_some() {
+                return Ok(false);
+            }
+            let (mut listing, version) = self
+                .store
+                .load::<ListingRecord>(&keys::listing(&r.listing_id), keys::META)
+                .await?
+                .ok_or_else(not_found)?;
+            listing.stock += r.quantity;
+            let ops = vec![
+                WriteOp::create(
+                    Item::new(
+                        mark.clone(),
+                        r.listing_id.clone(),
+                        &json!({ "quantity": r.quantity }),
+                    )?
+                    .expiring(self.clock.epoch() + RESTOCK_MEMORY_SECS),
+                ),
+                WriteOp::replace(
+                    Item::new(keys::listing(&listing.id), keys::META, &listing)?,
+                    version,
+                ),
+                WriteOp::put(Item::new(
+                    keys::storefront(&listing.storefront_id),
+                    format!("LST#{}", listing.id),
+                    &listing.summary(),
+                )?),
+                WriteOp::Publish(stock_event(&listing)?),
+            ];
+            match self.store.write(ops).await {
+                Ok(()) => return Ok(true),
+                // Outra escrita no anúncio, ou a mesma resolução em paralelo: lê de novo.
+                Err(StoreError::Conflict) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(problem("service-unavailable"))
     }
 
     /// Prende o estoque de todas as peças numa transação. Concorrência: a escrita
