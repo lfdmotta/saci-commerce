@@ -22,10 +22,17 @@ module "domain" {
   functions = {
     privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "support-api: chamados", tables_write = ["main"], invoke_internal = true }
-    internal = { role = "internal", description = "Chamados abertos para o painel", tables_read = ["main"], invoke_principals = var.identity_privacy_callers }
+    internal = { role = "internal", description = "Chamados para o painel, exclusão de conta e partes do atendimento para os avisos", tables_read = ["main"], invoke_principals = var.identity_privacy_callers }
     handoffs = { role = "handoffs", description = "Abre o chamado no repasse da Caipora", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
-    relay    = { role = "relay", description = "Outbox dos chamados para o barramento", tables_read = ["main"] }
-    migrate  = { role = "migrate", description = "Chamados de exemplo (fora de produção)", timeout_seconds = 120, tables_write = ["main"] }
+
+    # Atendimento a quem compra (história 09).
+    cases       = { role = "cases", description = "Atendimentos: rotas de quem comprou", timeout_seconds = 29, tables_write = ["main"], invoke_internal = true }
+    assistant   = { role = "assistant", description = "Operações da Caipora: open_case, evaluate, request_human e case_context", timeout_seconds = 20, tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
+    case-events = { role = "case-events", description = "Mensagens da conversa e devoluções encerradas", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
+    sweeper     = { role = "sweeper", description = "Prazos, alertas e execuções a retomar, de 5 em 5 minutos", timeout_seconds = 240, tables_write = ["main"], invoke_internal = true, reserved_concurrency = 1 }
+
+    relay   = { role = "relay", description = "Outbox dos chamados para o barramento", tables_read = ["main"] }
+    migrate = { role = "migrate", description = "Chamados de exemplo (fora de produção)", timeout_seconds = 120, tables_write = ["main"] }
   }
 
   routes = {
@@ -33,9 +40,30 @@ module "domain" {
     "GET /v1/support/me/tickets/{protocol}"           = { access = "user", function = "api" }
     "POST /v1/support/me/tickets/{protocol}/messages" = { access = "user", function = "api" }
     "POST /v1/support/me/tickets/{protocol}/resolve"  = { access = "user", function = "api" }
+
+    # `mixed`: a conta no token ou o código de acompanhamento (`X-Case-Claim`),
+    # conferido pela função. O protocolo sozinho nunca basta.
+    "GET /v1/support/me/cases"                                        = { access = "user", function = "cases" }
+    "POST /v1/support/cases/lookup"                                   = { access = "public", function = "cases" }
+    "GET /v1/support/cases/{case_id}"                                 = { access = "mixed", function = "cases" }
+    "POST /v1/support/cases/{case_id}/messages"                       = { access = "mixed", function = "cases" }
+    "POST /v1/support/cases/{case_id}/human"                          = { access = "mixed", function = "cases" }
+    "POST /v1/support/cases/{case_id}/solutions/{solution_id}/accept" = { access = "mixed", function = "cases" }
+    "POST /v1/support/cases/{case_id}/reopen"                         = { access = "mixed", function = "cases" }
+    "GET /v1/support/cases/{case_id}/receipts/{number}"               = { access = "mixed", function = "cases" }
+    "GET /v1/support/cases/{case_id}/history"                         = { access = "mixed", function = "cases" }
+  }
+
+  schedules = {
+    sweeper = { function = "sweeper", expression = "rate(5 minutes)" }
   }
 
   subscriptions = {
+    case-events = {
+      function    = "case-events"
+      description = "Atendimento: conversa e devolução"
+      event_types = ["assistant.case.advanced.v1", "orders.return.closed.v1"]
+    }
     privacy = {
       function    = "privacy"
       description = "Exclusão de conta (história 40)"
