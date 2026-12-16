@@ -92,6 +92,22 @@ variable "privacy_exports" {
     cdn_bucket   = optional(string)
     cdn_base_url = optional(string, "https://cdn.saci.art.br")
     files_bucket = optional(string)
+    # História 09: as fotos do atendimento (balde privado do `media`).
+    customizations_bucket      = optional(string)
+    customizations_kms_key_arn = optional(string)
+    files_base_url             = optional(string, "https://files.saci.art.br")
   })
   default = null
+}
+
+variable "assistant_callers" {
+  description = "Papéis das funções do domínio `assistant` (saci-assistant) que chamam as operações internas da Caipora. Em prod, ARNs da conta do assistant. Vazio: ninguém de fora chama."
+  type        = list(string)
+  default     = []
+}
+
+variable "support_alert_emails" {
+  description = "Quem recebe os alertas do atendimento (equipe e supervisão). Vazio: o tópico existe sem inscritos."
+  type        = list(string)
+  default     = []
 }

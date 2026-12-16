@@ -343,6 +343,31 @@ const CATALOG: &[Entry] = &[
         "Chamado encerrado",
         "Este chamado já foi encerrado.",
     ),
+    // atendimento pela Caipora (história 09)
+    (
+        "case-closed",
+        409,
+        "Atendimento encerrado",
+        "Este atendimento já foi encerrado.",
+    ),
+    (
+        "solution-changed",
+        409,
+        "A solução mudou",
+        "A proposta mudou. Confira os valores atuais antes de aceitar.",
+    ),
+    (
+        "solution-not-allowed",
+        409,
+        "Solução não disponível",
+        "Esta solução não está disponível para o atendimento. Uma pessoa da equipe pode ajudar.",
+    ),
+    (
+        "sale-not-cancellable",
+        409,
+        "Não dá mais para cancelar",
+        "Este pedido não pode mais ser cancelado. Depois de receber, você pode devolver em até 7 dias.",
+    ),
     // Fora do catálogo dos contratos: só o servidor (500). Mensagem fixa, sem detalhe.
     (
         "internal-error",

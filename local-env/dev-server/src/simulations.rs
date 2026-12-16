@@ -10,6 +10,8 @@
 //! | `POST /dev/orders/{id}/pix/expire` | Vence agora o Pix do pedido no sandbox (com `SACI_DEV_PAYMENTS_URL`, use a rota igual do `saci-payments-dev`) |
 //! | `POST /dev/reset` | Apaga tudo e aplica as sementes de novo; com `SACI_DEV_ASSISTANT_URL`, chama o `POST /dev/reset` do `saci-assistant-dev` (conversas, rascunhos e imagens) |
 //!
+//! As do atendimento (história 09) ficam em `support_simulations.rs`.
+//!
 //! Todas só respondem a quem chama de `127.0.0.1` (ou `::1`), mesmo com
 //! `SACI_DEV_BIND=0.0.0.0`.
 //!
@@ -70,6 +72,11 @@ impl DevClock {
     /// Data em outro formato.
     pub(crate) fn from_env() -> Result<Self, String> {
         Self::starting(std::env::var("SACI_DEV_TODAY").ok().as_deref())
+    }
+
+    /// Adianta o relógio (`POST /dev/clock/advance`). Nunca volta.
+    pub(crate) fn advance(&self, secs: i64) {
+        self.offset_secs.fetch_add(secs.max(0), Ordering::SeqCst);
     }
 
     /// O deslocamento em relação ao sistema, em segundos.
@@ -219,7 +226,7 @@ pub(crate) async fn route(app: &App, req: &Request, rest: &str) -> Option<Respon
         ),
         "GET" => parts.as_slice() == ["notifications"],
         _ => false,
-    };
+    } || crate::support_simulations::knows(&req.method, &parts);
     if !known {
         return None;
     }
@@ -233,7 +240,8 @@ pub(crate) async fn route(app: &App, req: &Request, rest: &str) -> Option<Respon
         ("POST", ["orders", "customizations", id, "expire"]) => expire_customization(app, id).await,
         ("GET", ["notifications"]) => notifications(app, req),
         ("POST", ["orders", order, "pix", "expire"]) => expire_pix(app, order).await,
-        _ => reset(app).await,
+        ("POST", ["reset"]) => reset(app).await,
+        _ => crate::support_simulations::run(app, req, &parts).await,
     };
     Some(result.map_or_else(Response::problem, |v| Response::ok(&v)))
 }
@@ -296,6 +304,7 @@ async fn reset(app: &App) -> Result<Value, Problem> {
     for account in demo_account_ids() {
         ensure_virtual_device(app, &account).await?;
     }
+    crate::support_simulations::create_examples(app, None).await?;
     // A Caipora recomeça junto (S-41): sem conversas nem rascunhos com `cus_` antigos.
     let assistant = match &app.assistant {
         None => "off",

@@ -4,9 +4,9 @@
 //! | --- | --- | --- |
 //! | `api` | API Gateway (compras: `user`; pedido sem conta: `mixed`) | `/v1/orders` |
 //! | `internal` | Invocação direta | pedido do checkout, vendas para `shipping`, `reviews`, `sellers`, `catalog` |
-//! | `assistant` | Invocação direta pela Caipora | só `create_customization` e `purchase_signals` ([`ASSISTANT_OPS`](saci_orders_api::customization::ASSISTANT_OPS)) |
-//! | `progress` | Fila de `shipping.*`, `finance.payout.sent.v1` e `identity.account.guest_orders_claimed.v1` | etiqueta, entrega, repasse, pedidos de visitante para a conta |
-//! | `sweeper` | Regra agendada (15 minutos) | encerra pedidos de personalização vencidos (história 08) |
+//! | `assistant` | Invocação direta pela Caipora | só `create_customization`, `purchase_signals` e `support_orders` ([`ASSISTANT_OPS`](saci_orders_api::customization::ASSISTANT_OPS)) |
+//! | `progress` | Fila de `shipping.*`, `finance.payout.sent.v1` e `identity.account.guest_orders_claimed.v1` | etiqueta, entrega, devolução, repasse, pedidos de visitante para a conta |
+//! | `sweeper` | Regra agendada (15 minutos) | pedidos de personalização vencidos (história 08), prazo de postagem da devolução e lembrete de envio (história 09) |
 //! | `relay` | DynamoDB Streams | *outbox* → EventBridge |
 //! | `privacy` | Fila dos `identity.privacy.*.v1` | a parte do domínio na exclusão de conta (história 40) |
 //! | `migrate` | Terraform | compras e vendas de exemplo (fora de produção) |
@@ -26,7 +26,7 @@ use saci_commerce_kit::aws::lambda::{
 };
 use saci_commerce_kit::aws::sdk_config;
 use saci_commerce_kit::clock::{Clock, SystemClock};
-use saci_orders_api::{GuestOrderClaim, Orders, SaleProgress};
+use saci_orders_api::{GuestOrderClaim, Orders, ReturnProgress, SaleProgress};
 use serde_json::json;
 
 #[tokio::main]
@@ -59,6 +59,7 @@ async fn main() -> Result<(), Error> {
                 store,
                 vec![
                     Arc::new(SaleProgress(orders.clone())),
+                    Arc::new(ReturnProgress(orders.clone())),
                     Arc::new(GuestOrderClaim(orders)),
                 ],
                 clock,
@@ -74,7 +75,20 @@ async fn main() -> Result<(), Error> {
                         .sweep_customizations()
                         .await
                         .map_err(|p| format!("{} {}", p.status, p.code))?;
-                    tracing::info!(encerrados = n, "varredura dos pedidos de personalização");
+                    let returns = orders
+                        .sweep_returns()
+                        .await
+                        .map_err(|p| format!("{} {}", p.status, p.code))?;
+                    let reminders = orders
+                        .sweep_ship_reminders()
+                        .await
+                        .map_err(|p| format!("{} {}", p.status, p.code))?;
+                    tracing::info!(
+                        encerrados = n,
+                        devolucoes = returns,
+                        lembretes = reminders,
+                        "varredura dos pedidos"
+                    );
                     Ok(())
                 }
             })

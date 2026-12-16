@@ -2,11 +2,11 @@
 //!
 //! | Operação ou evento | O que faz |
 //! | --- | --- |
-//! | `closure_blockers` | Chamados abertos de quem compra (índice `ACC#<conta>`) e, das vitrines informadas, os chamados abertos da vitrine (`ticket-open`) |
+//! | `closure_blockers` | Chamados e atendimentos abertos de quem compra (índices `ACC#` e `CACC#<conta>`) e, das vitrines informadas, os chamados abertos da vitrine (`ticket-open`) |
 //! | `open_antifraud_ticket` | Chamado interno na fila antifraude, para a reativação de uma vitrine (D10). Só a referência do pedido de exclusão e o prazo; sem vitrine e sem dado pessoal. Idempotente pelo pedido |
 //! | `antifraud_queue` | A fila aberta, para o Painel de Controle (pendência P3) |
 //! | `cancelled` / `execute` | Fecha o chamado antifraude do pedido, se houver |
-//! | `execute` | Chamados ligados a venda: o nome vira "Cliente excluído" e as mensagens perdem o autor; os sem venda são apagados |
+//! | `execute` | Chamados ligados a venda: o nome vira "Cliente excluído" e as mensagens perdem o autor; os sem venda são apagados. Os atendimentos (história 09) seguem a mesma regra ([`crate::cases`]) |
 //!
 //! Tabela (além do que está em `lib.rs`):
 //!
@@ -82,6 +82,11 @@ impl Support {
                 open += 1;
                 first.get_or_insert(t.protocol);
             }
+        }
+        let (cases, protocol) = self.open_cases(&q.account_id).await?;
+        open += cases;
+        if first.is_none() {
+            first = protocol;
         }
         for stf in &q.storefront_ids {
             for item in self
@@ -238,7 +243,11 @@ impl PrivacyParticipant for Support {
         Box::pin(async move {
             self.close_antifraud(&s.request_id).await?;
             // Os chamados da vitrine encerrada ficam com a vitrine (prazo do consumidor).
-            self.erase_customer_tickets(&s.account_id).await
+            let mut counts = self.erase_customer_tickets(&s.account_id).await?;
+            let cases = self.erase_cases(&s.account_id).await?;
+            counts.erased += cases.erased;
+            counts.anonymized += cases.anonymized;
+            Ok(counts)
         })
     }
 }

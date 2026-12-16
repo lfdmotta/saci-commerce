@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Regras do atendimento (história 09)",
+  "description": "O serviço confere de novo ao carregar, com os limites da lei (src/rules.rs).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "versions"
+  ],
+  "properties": {
+    "versions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "effective_from",
+          "applies_to_open",
+          "deadlines",
+          "withdrawal",
+          "claims",
+          "limits",
+          "service_hours",
+          "max_steps",
+          "reopen_days",
+          "idle_question_hours",
+          "execution_attempts",
+          "reasons",
+          "texts"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Gravada em cada decisão."
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "applies_to_open": {
+            "type": "boolean"
+          },
+          "deadlines": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "common",
+              "billing",
+              "alerts_percent"
+            ],
+            "properties": {
+              "common": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "legal_max",
+                  "internal"
+                ],
+                "properties": {
+                  "legal_max": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*[dh]$"
+                  },
+                  "internal": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*[dh]$"
+                  }
+                }
+              },
+              "billing": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "legal_max",
+                  "internal"
+                ],
+                "properties": {
+                  "legal_max": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*[dh]$"
+                  },
+                  "internal": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*[dh]$"
+                  }
+                }
+              },
+              "alerts_percent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 99
+                }
+              }
+            }
+          },
+          "withdrawal": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "days",
+              "post_within_days",
+              "refund_trigger",
+              "label_paid_by"
+            ],
+            "properties": {
+              "days": {
+                "type": "integer",
+                "minimum": 7
+              },
+              "post_within_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "refund_trigger": {
+                "enum": [
+                  "posted",
+                  "received"
+                ]
+              },
+              "label_paid_by": {
+                "enum": [
+                  "saci",
+                  "artisan"
+                ]
+              }
+            }
+          },
+          "claims": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "durable_days",
+              "non_durable_days",
+              "label_paid_by",
+              "contest_business_days"
+            ],
+            "properties": {
+              "durable_days": {
+                "type": "integer",
+                "minimum": 90
+              },
+              "non_durable_days": {
+                "type": "integer",
+                "minimum": 30
+              },
+              "label_paid_by": {
+                "enum": [
+                  "saci",
+                  "artisan"
+                ]
+              },
+              "contest_business_days": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "caipora",
+              "atendente"
+            ],
+            "properties": {
+              "caipora": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "refund_with_return",
+                  "partial_percent",
+                  "partial_max",
+                  "replacement_max",
+                  "money_without_return"
+                ],
+                "properties": {
+                  "refund_with_return": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "partial_percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "partial_max": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "replacement_max": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "money_without_return": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "max",
+                      "window_days"
+                    ],
+                    "properties": {
+                      "max": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "window_days": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "atendente": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "refund_with_return",
+                  "partial_percent",
+                  "partial_max"
+                ],
+                "properties": {
+                  "refund_with_return": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "partial_percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "partial_max": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "description": "Em centavos."
+          },
+          "service_hours": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "timezone",
+              "from",
+              "to",
+              "days",
+              "closed_dates",
+              "minutes_per_case"
+            ],
+            "properties": {
+              "timezone": {
+                "const": "America/Sao_Paulo"
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+              },
+              "days": {
+                "oneOf": [
+                  {
+                    "const": "all"
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "closed_dates": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date"
+                }
+              },
+              "minutes_per_case": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "max_steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "reopen_days": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idle_question_hours": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "execution_attempts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reasons": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "changed_mind",
+              "not_as_described",
+              "defective",
+              "not_received",
+              "missing_item",
+              "wrong_charge",
+              "other"
+            ],
+            "properties": {
+              "changed_mind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "not_as_described": {
+                "type": "string",
+                "minLength": 1
+              },
+              "defective": {
+                "type": "string",
+                "minLength": 1
+              },
+              "not_received": {
+                "type": "string",
+                "minLength": 1
+              },
+              "missing_item": {
+                "type": "string",
+                "minLength": 1
+              },
+              "wrong_charge": {
+                "type": "string",
+                "minLength": 1
+              },
+              "other": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "texts": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "human_queue",
+              "human_priority",
+              "withdrawal_expired",
+              "use_cancellation",
+              "not_delivered_yet",
+              "in_production",
+              "not_cancellable",
+              "not_late_yet",
+              "claim_expired",
+              "team_decides",
+              "cancellation_receipt",
+              "refund_pix",
+              "refund_debito",
+              "refund_credito",
+              "refund_after_post",
+              "refund_after_receipt",
+              "replacement"
+            ],
+            "properties": {
+              "human_queue": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {prazo}."
+              },
+              "human_priority": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {retorno}, {prazo}."
+              },
+              "withdrawal_expired": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}, {data}."
+              },
+              "use_cancellation": {
+                "type": "string",
+                "minLength": 1
+              },
+              "not_delivered_yet": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}."
+              },
+              "in_production": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}."
+              },
+              "not_cancellable": {
+                "type": "string",
+                "minLength": 1
+              },
+              "not_late_yet": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {data}."
+              },
+              "claim_expired": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}, {data}."
+              },
+              "team_decides": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {prazo}."
+              },
+              "cancellation_receipt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refund_pix": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refund_debito": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refund_credito": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refund_after_post": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}."
+              },
+              "refund_after_receipt": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Campos: {dias}."
+              },
+              "replacement": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -82,16 +82,26 @@ impl Pipeline {
                 Some(object) => self.decode_customization(&record, object.bytes),
             }
         };
+        let evidence = record.purpose == saci_media_api::evidence::PURPOSE;
+        let stage = if evidence {
+            Stage::Cases
+        } else {
+            Stage::Pending
+        };
         let mut done = record;
         let verdict = match outcome {
             Ok(output) => {
                 let upload_id = done.upload_id.clone();
                 let v = &output.versions;
                 for (version, png) in VERSIONS.iter().zip([&v.production, &v.preview, &v.model]) {
+                    // A foto de evidência não tem versão para o modelo (DT-7).
+                    if evidence && *version == "model" {
+                        continue;
+                    }
                     self.media
                         .private
                         .put(
-                            &object_key("pending", &upload_id, version),
+                            &object_key(stage.prefix().unwrap_or("pending"), &upload_id, version),
                             png.bytes.clone(),
                             "image/png",
                         )
@@ -101,18 +111,20 @@ impl Pipeline {
                 done.width = Some(v.production.width);
                 done.height = Some(v.production.height);
                 if let Some(c) = done.customization.as_mut() {
-                    c.stage = Stage::Pending;
+                    c.stage = stage;
                     c.production = Some(Dims {
                         width: v.production.width,
                         height: v.production.height,
                     });
-                    c.model = Some(Dims {
-                        width: v.model.width,
-                        height: v.model.height,
-                    });
-                    c.model_sha256 = Some(sha256_hex(&v.model.bytes));
-                    c.measures = Some(stored_measures(&output.measures));
-                    c.qr_code = Some(output.qr_code.as_str().to_owned());
+                    if !evidence {
+                        c.model = Some(Dims {
+                            width: v.model.width,
+                            height: v.model.height,
+                        });
+                        c.model_sha256 = Some(sha256_hex(&v.model.bytes));
+                        c.measures = Some(stored_measures(&output.measures));
+                        c.qr_code = Some(output.qr_code.as_str().to_owned());
+                    }
                 }
                 Verdict::Kept(v.production.width, v.production.height)
             }
@@ -145,7 +157,8 @@ impl Pipeline {
         }
         // Antes de gastar um processo: tipo, tipo declarado, cabeçalho e tetos.
         sniff::precheck(&bytes, &record.content_type, &self.decoder.limits).map_err(refusal)?;
-        let decoder = self.decoder.clone();
+        let mut decoder = self.decoder.clone();
+        decoder.limits.check_qr = record.purpose != saci_media_api::evidence::PURPOSE;
         let content_type = record.content_type.clone();
         let result =
             tokio_blocking(move || run(&decoder.command, &bytes, &content_type, &decoder.limits))
@@ -153,6 +166,10 @@ impl Pipeline {
         result.map_err(refusal)
     }
 }
+
+#[cfg(test)]
+#[path = "evidence_tests.rs"]
+mod evidence_tests;
 
 #[cfg(test)]
 #[path = "customization_tests.rs"]

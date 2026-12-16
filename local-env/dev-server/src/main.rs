@@ -37,6 +37,7 @@ mod finance_bridge;
 mod identity_bridge;
 mod payments_bridge;
 mod simulations;
+mod support_simulations;
 mod wiring;
 
 use std::collections::HashMap;
@@ -104,6 +105,10 @@ async fn run() -> Result<(), String> {
             .await
             .map_err(|p| format!("aparelho virtual: {}", p.code))?;
     }
+    // Um pedido de cada situação do atendimento, com datas de agora.
+    support_simulations::create_examples(&app, None)
+        .await
+        .map_err(|p| format!("pedidos de exemplo: {}", p.code))?;
     let app = Arc::new(app);
     let origins = Arc::new(origins);
 
@@ -234,7 +239,7 @@ fn cors_headers(origin: &str) -> Vec<(&'static str, String)> {
         ),
         (
             "access-control-allow-headers",
-            "Authorization, Content-Type, Idempotency-Key, If-Match, X-Client, X-Guest-Token, X-Conversation-Token, x-amz-checksum-sha256".into(),
+            "Authorization, Content-Type, Idempotency-Key, If-Match, X-Client, X-Guest-Token, X-Conversation-Token, X-Case-Claim, x-amz-checksum-sha256".into(),
         ),
         (
             "access-control-expose-headers",
@@ -303,11 +308,12 @@ async fn handle(app: &App, req: hyper::Request<Incoming>, peer: SocketAddr) -> R
     // Operações internas para outros servidores de desenvolvimento (só da máquina).
     // `orders` para o saci-finance-dev; `sellers`, `orders` e `support` para a
     // pré-conferência e a reativação da exclusão de conta no saci-identity-dev
-    // (história 40).
+    // (história 40); `support` e `media` também para o roteiro do atendimento
+    // (`local-env/scripts/atendimento-e2e.mjs`).
     if let Some(target) = path.strip_prefix("/internal/")
         && peer.ip().is_loopback()
         && ((target == "orders" && app.finance.is_some())
-            || matches!(target, "sellers" | "orders" | "support")
+            || matches!(target, "sellers" | "orders" | "support" | "media")
             || (app.assistant.is_some() && assistant_bridge::serves(target)))
     {
         return internal_call(app, target, &request).await;

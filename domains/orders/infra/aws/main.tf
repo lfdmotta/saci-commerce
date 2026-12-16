@@ -25,23 +25,26 @@ module "domain" {
     privacy  = { role = "privacy", description = "Exclusão de conta (história 40): a parte do domínio", timeout_seconds = 900, tables_write = ["main"], invoke_internal = true }
     api      = { role = "api", description = "orders-api: compras e vendas", tables_write = ["main"], invoke_internal = true }
     internal = { role = "internal", description = "Pedido do checkout e leituras de vendas para outros domínios", tables_write = ["main"], invoke_internal = true, invoke_principals = var.identity_privacy_callers }
-    # História 08: a Caipora tem função própria, que só atende create_customization
-    # e purchase_signals (Restricted); o papel dela não invoca a orders-internal.
-    assistant = { role = "assistant", description = "Operações da Caipora: create_customization e purchase_signals", tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
-    progress = { role = "progress", description = "Etiqueta, entrega e repasse por eventos", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
-    relay    = { role = "relay", description = "Outbox dos pedidos para o barramento", tables_read = ["main"] }
-    sweeper  = { role = "sweeper", description = "Encerra pedidos de personalização vencidos (história 08)", timeout_seconds = 120, tables_write = ["main"], invoke_internal = true }
-    migrate  = { role = "migrate", description = "Compras e vendas de exemplo (fora de produção)", timeout_seconds = 300, tables_write = ["main"], invoke_internal = true }
+    # História 08: a Caipora tem função própria, que só atende create_customization,
+    # purchase_signals e support_orders (Restricted); o papel dela não invoca a orders-internal.
+    assistant = { role = "assistant", description = "Operações da Caipora: create_customization, purchase_signals e support_orders", tables_write = ["main"], invoke_internal = true, invoke_principals = var.assistant_callers }
+    progress  = { role = "progress", description = "Etiqueta, entrega, devolução e repasse por eventos", timeout_seconds = 30, tables_write = ["main"], invoke_internal = true }
+    relay     = { role = "relay", description = "Outbox dos pedidos para o barramento", tables_read = ["main"] }
+    sweeper   = { role = "sweeper", description = "Personalização vencida (história 08), prazo de devolução e lembrete de envio (história 09)", timeout_seconds = 120, tables_write = ["main"], invoke_internal = true }
+    migrate   = { role = "migrate", description = "Compras e vendas de exemplo (fora de produção)", timeout_seconds = 300, tables_write = ["main"], invoke_internal = true }
   }
 
   routes = {
-    "GET /v1/orders/me/purchases"                 = { access = "user", function = "api" }
-    "GET /v1/orders/me/purchases/{order_id}"      = { access = "user", function = "api" }
-    "GET /v1/orders/guest/{order_id}"             = { access = "mixed", function = "api" }
-    "GET /v1/orders/me/sales"                     = { access = "user", function = "api" }
-    "GET /v1/orders/me/sales/{sale_id}"           = { access = "user", function = "api" }
-    "POST /v1/orders/me/sales/{sale_id}/ready"    = { access = "user", function = "api" }
-    "POST /v1/orders/me/sales/{sale_id}/shipment" = { access = "user", function = "api" }
+    "GET /v1/orders/me/purchases"            = { access = "user", function = "api" }
+    "GET /v1/orders/me/purchases/{order_id}" = { access = "user", function = "api" }
+    "GET /v1/orders/guest/{order_id}"        = { access = "mixed", function = "api" }
+    "GET /v1/orders/me/sales"                = { access = "user", function = "api" }
+    "GET /v1/orders/me/sales/{sale_id}"      = { access = "user", function = "api" }
+    # Atendimento (história 09): início da produção e foto da reclamação.
+    "POST /v1/orders/me/sales/{sale_id}/production"          = { access = "user", function = "api" }
+    "GET /v1/orders/me/sales/{sale_id}/evidence/{upload_id}" = { access = "user", function = "api" }
+    "POST /v1/orders/me/sales/{sale_id}/ready"               = { access = "user", function = "api" }
+    "POST /v1/orders/me/sales/{sale_id}/shipment"            = { access = "user", function = "api" }
     # Pedido de personalização (história 08): conta ou comprovante (token opcional).
     "GET /v1/orders/me/customizations"                                          = { access = "user", function = "api" }
     "GET /v1/orders/customizations/{customization_id}"                          = { access = "mixed", function = "api" }
@@ -69,7 +72,7 @@ module "domain" {
     progress = {
       function    = "progress"
       description = "Ciclo das vendas"
-      event_types = ["shipping.label.purchased.v1", "shipping.tracking.updated.v1", "finance.payout.sent.v1", "identity.account.guest_orders_claimed.v1"]
+      event_types = ["shipping.label.purchased.v1", "shipping.tracking.updated.v1", "shipping.return.updated.v1", "finance.payout.sent.v1", "identity.account.guest_orders_claimed.v1"]
     }
   }
 

@@ -1,0 +1,79 @@
+# Regras do atendimento a quem compra (história 09, S-20 e S-25).
+#
+# Quem aprova: Dono do Produto e Conformidade, por PR neste arquivo. Esquema em
+# `regras.schema.json`. O serviço confere tudo de novo ao carregar e recusa o
+# arquivo inteiro se algo estiver errado (a versão anterior continua valendo).
+#
+# - Uma mudança é uma versão nova, com `effective_from` (dia de Brasília). Não
+#   edite uma versão que já entrou em vigor: os atendimentos guardam a que usaram.
+# - O atendimento usa a versão vigente na abertura. Com `applies_to_open: true`,
+#   a versão vale também para os abertos (só para mudança a favor da pessoa).
+# - Dinheiro em centavos. Prazos em dias corridos (`7d`) ou horas (`48h`).
+# - Nos textos, só valem os campos entre chaves que já aparecem em cada um.
+versions:
+  - version: 2026-12-15.1
+    effective_from: 2026-12-01
+    applies_to_open: false
+    deadlines:
+      # Decreto 11.034/2022, art. 13: 7 dias corridos. `legal_max` acima disso é recusado.
+      common: { legal_max: 7d, internal: 3d }
+      # Cobrança indevida: 48 horas.
+      billing: { legal_max: 48h, internal: 24h }
+      # Avisos à equipe, em porcentagem do prazo.
+      alerts_percent: [50, 80]
+    withdrawal:
+      days: 7 # CDC, art. 49
+      post_within_days: 10
+      refund_trigger: posted # Q-3
+      label_paid_by: saci # Q-4
+    claims:
+      durable_days: 90 # CDC, art. 26
+      non_durable_days: 30
+      label_paid_by: artisan # Q-4
+      contest_business_days: 5 # Q-6
+    limits:
+      caipora:
+        refund_with_return: 50000
+        partial_percent: 30
+        partial_max: 10000
+        replacement_max: 20000
+        # Casos com dinheiro e sem devolução, por conta.
+        money_without_return: { max: 2, window_days: 90 }
+      atendente: { refund_with_return: 200000, partial_percent: 100, partial_max: 50000 }
+    service_hours:
+      timezone: America/Sao_Paulo
+      from: "08:00"
+      to: "20:00"
+      days: all # ou uma lista: [mon, tue, wed, thu, fri, sat, sun]
+      closed_dates: [] # dias sem equipe, como 2027-01-01
+      minutes_per_case: 5 # tempo estimado na fila
+    max_steps: 5
+    reopen_days: 30
+    idle_question_hours: 24
+    execution_attempts: 6
+    reasons:
+      changed_mind: Desistência
+      not_as_described: Veio diferente do anúncio
+      defective: Veio com defeito ou quebrada
+      not_received: Não chegou
+      missing_item: Faltou peça
+      wrong_charge: Cobrança indevida
+      other: Outro problema
+    texts:
+      human_queue: "Uma pessoa da equipe vai responder por aqui. Você pode esperar ou voltar depois: a resposta chega até {prazo}."
+      human_priority: "A equipe volta {retorno}. Seu pedido é prioritário, e a resposta chega até {prazo}. Enquanto isso, posso seguir ajudando."
+      withdrawal_expired: "O prazo para devolver sem dar motivo é de {dias} dias corridos depois da entrega e terminou em {data}. A peça veio com defeito ou diferente do anúncio? Para isso o prazo é outro."
+      use_cancellation: "Esse pedido ainda não foi enviado, então dá para cancelar na hora, com o dinheiro de volta."
+      not_delivered_yet: "Esse pedido já foi enviado e não dá mais para cancelar. Quando ele chegar, você tem {dias} dias corridos para devolver, sem dar motivo."
+      in_production: "A produção dessa peça personalizada já começou, e não dá mais para cancelar. Quando ela chegar, você tem {dias} dias corridos para devolver, sem dar motivo."
+      not_cancellable: "Esse pedido não pode mais ser cancelado."
+      not_late_yet: "O prazo de entrega desse pedido vai até {data}. Se não chegar até lá, dá para pedir o dinheiro de volta ou outro envio."
+      claim_expired: "O prazo para reclamar dessa peça é de {dias} dias depois da entrega e terminou em {data}. Se quiser, uma pessoa da equipe pode olhar o seu caso."
+      team_decides: "Seu relato está registrado. Uma pessoa da equipe vai decidir e responder até {prazo}."
+      cancellation_receipt: "O cancelamento vale a partir deste registro, mesmo que o dinheiro demore a aparecer no banco."
+      refund_pix: "O estorno é pedido na hora e costuma cair no mesmo dia."
+      refund_debito: "O estorno é pedido na hora e aparece na conta em alguns dias, conforme o banco."
+      refund_credito: "O estorno é pedido na hora e aparece na fatura deste mês ou do próximo, conforme o cartão."
+      refund_after_post: "O estorno é pedido assim que a peça for postada. Você tem {dias} dias corridos para postar, sem custo."
+      refund_after_receipt: "O estorno é pedido assim que a vitrine receber a peça. Você tem {dias} dias corridos para postar, sem custo."
+      replacement: "A vitrine recebe o pedido de envio na hora, sem custo para você."

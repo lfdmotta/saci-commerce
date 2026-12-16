@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use base64_free::decode;
 use lambda_runtime::Error;
-use saci_checkout_saga::{Checkout, PaymentEvents};
+use saci_checkout_saga::{CancelledOrders, Checkout, PaymentEvents};
 use saci_commerce_kit::aws::dynamodb::DynamoStore;
 use saci_commerce_kit::aws::kms::KmsSigner;
 use saci_commerce_kit::aws::lambda::{
@@ -64,7 +64,17 @@ async fn main() -> Result<(), Error> {
             }))
             .await
         }
-        "payments" => run_consumer(store, vec![Arc::new(PaymentEvents(checkout))], clock).await,
+        "payments" => {
+            run_consumer(
+                store,
+                vec![
+                    Arc::new(PaymentEvents(checkout.clone())),
+                    Arc::new(CancelledOrders(checkout)),
+                ],
+                clock,
+            )
+            .await
+        }
         "sweeper" => {
             let checkout = Arc::new(checkout);
             run_scheduled(move || {

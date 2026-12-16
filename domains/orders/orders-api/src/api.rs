@@ -7,6 +7,8 @@
 //! | `GET /v1/orders/guest/{id}` | `GUEST` (o pedido do token) |
 //! | `GET /v1/orders/me/sales` | `SELLER:pedidos` (`group`, `cursor`) |
 //! | `GET /v1/orders/me/sales/{id}` | `SELLER:pedidos` |
+//! | `POST /v1/orders/me/sales/{id}/production` | `SELLER:pedidos` (só em `in_production`; data e autor) |
+//! | `GET /v1/orders/me/sales/{id}/evidence/{upload_id}` | `SELLER:pedidos` (foto da reclamação, 5 minutos) |
 //! | `POST /v1/orders/me/sales/{id}/ready` | `SELLER:pedidos` (só em `in_production`) |
 //! | `POST /v1/orders/me/sales/{id}/shipment` | `SELLER:pedidos` (só em `awaiting_shipment`) |
 //!
@@ -70,10 +72,15 @@ pub fn order_status(order: &OrderRecord, sales: &[SaleRecord]) -> String {
     if order.status == "cancelled" || order.status == "awaiting-payment" {
         return order.status.clone();
     }
-    let pkg: Vec<&str> = sales.iter().map(|s| package_status(&s.status)).collect();
-    if pkg.is_empty() {
+    if sales.is_empty() {
         return order.status.clone();
     }
+    // A parte cancelada no atendimento não segura a situação do resto.
+    let sales: Vec<&SaleRecord> = sales.iter().filter(|s| s.status != st::CANCELLED).collect();
+    if sales.is_empty() {
+        return "cancelled".into();
+    }
+    let pkg: Vec<&str> = sales.iter().map(|s| package_status(&s.status)).collect();
     if pkg.iter().all(|s| *s == "delivered") {
         "delivered".into()
     } else if pkg.iter().all(|s| matches!(*s, "shipped" | "delivered")) {
@@ -129,6 +136,19 @@ impl Orders {
                         .sale_view(&sale, auth::role(req) == Some(Role::Owner))
                         .await?,
                 ))
+            }
+            ("POST", ["v1", "orders", "me", "sales", id, "production"]) => {
+                let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+                self.owned_sale(&storefront, id).await?;
+                let sale = self.start_production(id, auth::user(req)?).await?;
+                Ok(Response::ok(
+                    &self
+                        .sale_view(&sale, auth::role(req) == Some(Role::Owner))
+                        .await?,
+                ))
+            }
+            ("GET", ["v1", "orders", "me", "sales", id, "evidence", upload]) => {
+                self.evidence(req, id, upload).await
             }
             ("POST", ["v1", "orders", "me", "sales", id, "ready"]) => self.ready(req, id).await,
             ("POST", ["v1", "orders", "me", "sales", id, "shipment"]) => self.ship(req, id).await,
@@ -352,8 +372,14 @@ impl Orders {
                 v[k] = val.clone();
             }
         }
-        if let Some(p) = &s.ticket_protocol {
-            v["ticket_protocol"] = json!(p);
+        for (k, val) in [
+            ("ticket_protocol", &s.ticket_protocol),
+            ("production_started_at", &s.production_started_at),
+            ("replacement_of", &s.replacement_of),
+        ] {
+            if let Some(val) = val {
+                v[k] = json!(val);
+            }
         }
         if owner {
             // S-10: os valores vêm do `finance` e só para quem acessa o Financeiro.
@@ -407,15 +433,42 @@ impl Orders {
         })))
     }
 
+    /// Uma foto da reclamação, só das devoluções desta venda (história 09, S-5).
+    /// O `media` registra cada acesso.
+    async fn evidence(&self, req: &Request, id: &str, upload: &str) -> HttpResult {
+        let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+        let sale = self.owned_sale(&storefront, id).await?;
+        let case_id = sale
+            .returns
+            .iter()
+            .find(|r| r.evidence.iter().any(|u| u == upload))
+            .map(|r| r.case_id.as_str())
+            .ok_or_else(not_found)?;
+        let url: Value = internal::call(
+            self.internal.as_ref(),
+            "media",
+            "case_evidence_url",
+            &json!({ "case_id": case_id, "upload_id": upload, "viewer": storefront }),
+        )
+        .await?;
+        Ok(Response::ok(&url))
+    }
+
     async fn ready(&self, req: &Request, id: &str) -> HttpResult {
         let storefront = auth::section(req, Section::Pedidos)?.to_owned();
+        let account = auth::user(req)?.to_owned();
+        let at = self.clock.rfc3339();
         self.owned_sale(&storefront, id).await?;
         let sale = self
             .transition(
                 id,
                 &[st::IN_PRODUCTION],
                 st::AWAITING_SHIPMENT,
-                |_| Ok(()),
+                |s| {
+                    // Peça pronta sem a marca: a produção começou, no máximo, agora.
+                    s.mark_production(&account, &at);
+                    Ok(())
+                },
                 Some("orders.sale.ready.v1"),
             )
             .await?;

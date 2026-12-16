@@ -325,6 +325,10 @@ pub struct CategoryRecord {
     pub icon: String,
     /// Ordem da curadoria.
     pub order: u32,
+    /// Bem não durável (alimento, cosmético): 30 dias para reclamar, não 90
+    /// (CDC, art. 26; história 09). Ausente conta como durável.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub non_durable: bool,
 }
 
 /// Perfil de um artesão no diretório (a vitrine vista pelo catálogo).

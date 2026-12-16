@@ -1,4 +1,5 @@
-//! `support-api`: os chamados (proposta 5.11).
+//! `support-api`: os chamados da vitrine (proposta 5.11) e o atendimento de quem
+//! compra (história 09, módulo [`cases`]).
 //!
 //! | Rota | Acesso |
 //! | --- | --- |
@@ -41,8 +42,10 @@ use saci_commerce_kit::{BoxFut, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod cases;
 pub mod export;
 pub mod privacy;
+pub mod rules;
 
 /// Chamados por página.
 const PAGE: usize = 20;
@@ -56,8 +59,10 @@ pub struct Support {
     pub internal: Arc<dyn InternalClient>,
     /// Relógio.
     pub clock: Arc<dyn Clock>,
-    /// Cursores.
+    /// Cursores, e a chave do código de acompanhamento.
     pub cursors: CursorSigner,
+    /// Prazos, alçadas, horário e textos (história 09, S-20).
+    pub rules: Arc<rules::RuleStore>,
 }
 
 /// Um chamado guardado (o `Ticket` do contrato, sem as mensagens).
@@ -139,6 +144,9 @@ impl HttpService for Support {
 impl Support {
     async fn route(&self, req: &Request) -> HttpResult {
         match (req.method.as_str(), req.segments().as_slice()) {
+            (_, ["v1", "support", "cases", ..] | ["v1", "support", "me", "cases"]) => {
+                Box::pin(self.case_routes(req, &req.segments()[2..])).await
+            }
             ("GET", ["v1", "support", "me", "tickets"]) => self.list(req).await,
             ("GET", ["v1", "support", "me", "tickets", protocol]) => self.get(req, protocol).await,
             ("POST", ["v1", "support", "me", "tickets", protocol, "messages"]) => {
@@ -407,6 +415,10 @@ fn index_doc(t: &TicketRecord) -> Value {
     json!({ "ticket_id": t.id, "status": t.status, "updated_at": t.updated_at })
 }
 
+/// As operações da função `support-assistant` (história 09): só o que a conversa
+/// precisa, sem as do encerramento de conta.
+pub const ASSISTANT_OPS: &[&str] = &["open_case", "evaluate", "request_human", "case_context"];
+
 impl InternalHandler for Support {
     fn call<'a>(&'a self, op: &'a str, body: Value) -> BoxFut<'a, Result<Value, Problem>> {
         Box::pin(async move {
@@ -431,6 +443,19 @@ impl InternalHandler for Support {
                     reply(&self.open_antifraud_ticket(payload(body)?).await?)
                 }
                 "antifraud_queue" => reply(&self.antifraud_queue().await?),
+                // Atendimento de quem compra (história 09): ver o módulo cases.
+                "open_case" => self.open_case(&payload(body)?).await,
+                "evaluate" => Box::pin(self.evaluate(&payload(body)?)).await,
+                "request_human" => self.request_human(&payload(body)?).await,
+                "case_context" => self.case_context(&payload(body)?).await,
+                "case_parties" => {
+                    #[derive(Deserialize)]
+                    struct C {
+                        case_id: String,
+                    }
+                    let c: C = payload(body)?;
+                    self.case_parties(&c.case_id).await
+                }
                 _ => Err(unknown_op("support", op)),
             }
         })

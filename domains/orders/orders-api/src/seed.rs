@@ -30,22 +30,23 @@ struct Demo {
 }
 
 #[derive(Debug, Deserialize)]
-struct Purchase {
-    id: String,
-    number: String,
-    account_id: String,
-    created_at: String,
-    updated_at: String,
-    status: String,
+pub(crate) struct Purchase {
+    pub(crate) id: String,
+    pub(crate) number: String,
+    pub(crate) account_id: String,
+    pub(crate) created_at: String,
+    pub(crate) updated_at: String,
+    /// `preparing`, `shipped`, `delivered`, `cancelled` ou a situação da venda.
+    pub(crate) status: String,
     #[serde(default)]
-    tracking_code: Option<String>,
-    items: Vec<PurchaseItem>,
+    pub(crate) tracking_code: Option<String>,
+    pub(crate) items: Vec<PurchaseItem>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PurchaseItem {
-    listing_id: String,
-    quantity: u32,
+pub(crate) struct PurchaseItem {
+    pub(crate) listing_id: String,
+    pub(crate) quantity: u32,
 }
 
 /// Aplica a migração.
@@ -62,7 +63,7 @@ pub async fn migrate(orders: &Orders, allow_fixtures: bool) -> Result<Vec<String
     let demo: Demo =
         serde_json::from_str(DEMO).map_err(|e| saci_commerce_kit::problem::internal(&e))?;
     for p in &demo.purchases {
-        purchase(orders, p, &demo.buyer_address).await?;
+        purchase(orders, p, &demo.buyer_address, |_| {}).await?;
     }
     for raw in demo.sales {
         let sale = seller_sale(&raw)?;
@@ -79,7 +80,20 @@ pub async fn migrate(orders: &Orders, allow_fixtures: bool) -> Result<Vec<String
     Ok(vec!["0001-demo-orders".into()])
 }
 
-async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), Problem> {
+/// O endereço fictício das compras de exemplo.
+pub(crate) fn demo_address() -> Result<Value, Problem> {
+    let demo: Demo =
+        serde_json::from_str(DEMO).map_err(|e| saci_commerce_kit::problem::internal(&e))?;
+    Ok(demo.buyer_address)
+}
+
+/// Grava uma compra de exemplo; `adjust` muda cada venda antes de gravar.
+pub(crate) async fn purchase(
+    orders: &Orders,
+    p: &Purchase,
+    address: &Value,
+    adjust: impl Fn(&mut SaleRecord),
+) -> Result<(), Problem> {
     #[derive(Deserialize)]
     struct Items {
         items: Vec<Value>,
@@ -125,14 +139,17 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
         by_store.entry(l.storefront_id.clone()).or_default().push(l);
     }
     let sale_status = match p.status.as_str() {
-        "preparing" => st::AWAITING_SHIPMENT,
-        "shipped" => st::SHIPPED,
+        "preparing" | st::AWAITING_SHIPMENT => st::AWAITING_SHIPMENT,
+        st::PENDING_PAYMENT => st::PENDING_PAYMENT,
+        st::IN_PRODUCTION => st::IN_PRODUCTION,
+        st::SHIPPED => st::SHIPPED,
         "cancelled" => st::CANCELLED,
         _ => st::DELIVERED,
     };
+    let sent = matches!(sale_status, st::SHIPPED | st::DELIVERED);
     let mut sales = Vec::new();
     for (n, (storefront, ls)) in by_store.iter().enumerate() {
-        sales.push(SaleRecord {
+        let mut sale = SaleRecord {
             id: saci_ids::Id::new(saci_ids::prefix::SALE).to_string(),
             order_id: p.id.clone(),
             number: format!("{}-{}", p.number, n + 1),
@@ -159,12 +176,9 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
                 service: "Correios PAC".into(),
                 price: Money::brl(2_390),
                 days: Days { min: 5, max: 9 },
-                label_available: sale_status != st::IN_PRODUCTION,
-                tracking_code: p
-                    .tracking_code
-                    .clone()
-                    .filter(|_| sale_status != st::IN_PRODUCTION),
-                shipped_at: (sale_status != st::IN_PRODUCTION).then(|| p.updated_at.clone()),
+                label_available: !matches!(sale_status, st::IN_PRODUCTION | st::PENDING_PAYMENT),
+                tracking_code: p.tracking_code.clone().filter(|_| sent),
+                shipped_at: sent.then(|| p.updated_at.clone()),
                 delivered_at: (sale_status == st::DELIVERED).then(|| p.updated_at.clone()),
                 estimated_delivery: None,
             },
@@ -172,9 +186,16 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
             address_fixture: None,
             invoice: Some(json!({ "required": false })),
             return_info: None,
+            returns: Vec::new(),
+            refunded: 0,
+            production_started_at: None,
+            production_started_by: None,
+            replacement_of: None,
             ticket_protocol: None,
             history: vec![json!({ "status": sale_status, "at": p.updated_at })],
-        });
+        };
+        adjust(&mut sale);
+        sales.push(sale);
     }
     let subtotal: i64 = lines
         .iter()
@@ -186,11 +207,12 @@ async fn purchase(orders: &Orders, p: &Purchase, address: &Value) -> Result<(), 
         number: p.number.clone(),
         account_id: Some(p.account_id.clone()),
         // A compra cancelada da semente fica cancelada (antes virava entregue).
-        status: if sale_status == st::CANCELLED {
-            "cancelled".into()
-        } else {
-            "paid".into()
-        },
+        status: match sale_status {
+            st::CANCELLED => "cancelled",
+            st::PENDING_PAYMENT => "awaiting-payment",
+            _ => "paid",
+        }
+        .into(),
         lines: lines.clone(),
         subtotal: Money::brl(subtotal),
         shipping: Money::brl(freight),
@@ -256,6 +278,11 @@ fn seller_sale(raw: &Value) -> Result<SaleRecord, Problem> {
         }),
         invoice: Some(get("invoice")).filter(|v| !v.is_null()),
         return_info: Some(get("return")).filter(|v| !v.is_null()),
+        returns: Vec::new(),
+        refunded: 0,
+        production_started_at: None,
+        production_started_by: None,
+        replacement_of: None,
         ticket_protocol: raw["ticket_protocol"].as_str().map(str::to_owned),
         history: raw["history"].as_array().cloned().unwrap_or_default(),
     })

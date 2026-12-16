@@ -13,14 +13,14 @@ use serde_json::{Value, json};
 use super::customization::{days_text, limit_text, texts};
 use super::{Dispatcher, InlineQueue, LogSender, Push, PushQueue};
 
-const STF: &str = "stf_01JC7Q";
-const BUYER: &str = "acc_01JC8Z3K4Q";
-const OWNER: &str = "acc_01DONA";
-const CLERK: &str = "acc_01PEDIDOS";
+pub(crate) const STF: &str = "stf_01JC7Q";
+pub(crate) const BUYER: &str = "acc_01JC8Z3K4Q";
+pub(crate) const OWNER: &str = "acc_01DONA";
+pub(crate) const CLERK: &str = "acc_01PEDIDOS";
 const OTHER: &str = "acc_01FINANCAS";
 
 #[derive(Debug, Default)]
-struct Queue(Mutex<Vec<Push>>);
+pub(crate) struct Queue(pub(crate) Mutex<Vec<Push>>);
 
 impl PushQueue for Queue {
     fn enqueue(&self, pushes: Vec<Push>) -> BoxFut<'_, Result<(), String>> {
@@ -32,7 +32,7 @@ impl PushQueue for Queue {
 }
 
 #[derive(Debug)]
-struct Sellers;
+pub(crate) struct Sellers;
 
 impl InternalHandler for Sellers {
     fn call<'a>(&'a self, _op: &'a str, _body: Value) -> BoxFut<'a, Result<Value, Problem>> {
@@ -46,7 +46,9 @@ impl InternalHandler for Sellers {
     }
 }
 
-async fn dispatcher(queue: Arc<dyn PushQueue>) -> Result<(Dispatcher, Notifications), String> {
+pub(crate) async fn dispatcher(
+    queue: Arc<dyn PushQueue>,
+) -> Result<(Dispatcher, Notifications), String> {
     let store = Arc::new(MemoryStore::new());
     for account in [BUYER, OWNER, CLERK, OTHER] {
         store
@@ -105,7 +107,7 @@ fn with(extra: &Value) -> Value {
     v
 }
 
-fn who(pushes: &[Push]) -> Vec<&str> {
+pub(crate) fn who(pushes: &[Push]) -> Vec<&str> {
     let mut a: Vec<&str> = pushes.iter().map(|p| p.account_id.as_str()).collect();
     a.sort_unstable();
     a

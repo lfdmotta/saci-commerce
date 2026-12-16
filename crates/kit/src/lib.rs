@@ -19,6 +19,8 @@
 //! | [`limits`] | Limites de negócio por janela (tentativas, convites) |
 //! | [`objects`] | Arquivos: guardar, envio direto assinado e leitura assinada de 5 minutos |
 //! | [`text`] | Busca sem acento, moderação de anúncio, máscaras |
+//! | [`random`] | Números que não podem ser adivinhados |
+//! | [`refund`] | Valor de uma devolução: peças e frete inteiro ou proporcional |
 //! | [`types`] | `Money`, `Image`, `Region`, `Uf` e as listas da API |
 //! | [`clock`] | Relógio injetável |
 //!
@@ -38,8 +40,11 @@ pub mod internal;
 pub mod jwt;
 pub mod limits;
 pub mod objects;
+pub mod pdf;
 pub mod privacy;
 pub mod problem;
+pub mod random;
+pub mod refund;
 pub mod store;
 pub mod text;
 pub mod types;

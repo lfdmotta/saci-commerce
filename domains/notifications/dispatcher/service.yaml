@@ -27,6 +27,9 @@ events:
     - orders.customization.requested.v1
     - orders.customization.answered.v1
     - orders.customization.closed.v1
+    - orders.sale.due_soon.v1
+    - support.case.resolved.v1
+    - support.case.updated.v1
 slo:
   availability: 99.9
   latency_p99_ms: 300

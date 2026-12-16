@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use saci_commerce_kit::auth::user_context;
 use saci_commerce_kit::clock::FixedClock;
+use saci_commerce_kit::events::{Consumer, event};
 use saci_commerce_kit::http::{HttpService, Request, Response};
 use saci_commerce_kit::internal::{InternalHandler, LocalInternal, reply};
 use saci_commerce_kit::jwt::Es256Key;
@@ -12,7 +13,7 @@ use saci_commerce_kit::store::MemoryStore;
 use saci_commerce_kit::{BoxFut, Problem};
 use serde_json::{Value, json};
 
-use super::Checkout;
+use super::{CancelledOrders, Checkout, PaymentEvents};
 
 const PANO: &str = "lst_01JEX0PANO";
 const STF: &str = "stf_01JC7Q";
@@ -25,6 +26,8 @@ struct World {
     sold_out: Mutex<bool>,
     not_approved: Mutex<bool>,
     keep_fails: Mutex<bool>,
+    /// O atendimento cancelou o pedido (história 09).
+    cancelled: Mutex<bool>,
     charge: Mutex<Option<String>>,
 }
 
@@ -106,7 +109,12 @@ impl InternalHandler for Service {
                     reply(&json!({ "order": { "id": body["order_id"] } }))
                 }
                 ("orders", "mark_paid" | "cancel") => {
-                    reply(&json!({ "order": { "id": body["order_id"] } }))
+                    let status = if World::flag(&w.cancelled) {
+                        "cancelled"
+                    } else {
+                        "paid"
+                    };
+                    reply(&json!({ "order": { "id": body["order_id"], "status": status } }))
                 }
                 ("payments", "charge") => {
                     let status = w
@@ -115,7 +123,9 @@ impl InternalHandler for Service {
                         .ok()
                         .and_then(|c| c.clone())
                         .unwrap_or_else(|| "authorized".into());
-                    reply(&json!({ "status": status }))
+                    reply(
+                        &json!({ "status": status, "pix": { "code": "0002", "expires_at": "2026-12-10T12:20:00Z" } }),
+                    )
                 }
                 _ => reply(&json!({})),
             }
@@ -292,6 +302,66 @@ async fn cartao_recusado_cancela_o_pedido_para_devolver_o_cus() -> Result<(), St
     assert_eq!(r.status, 402, "{}", r.body);
     // O orders.cancel devolve o cus_ a approved e a imagem a pending/.
     assert_eq!(w.calls("orders", "cancel").len(), 1);
+    assert_eq!(w.calls("catalog", "release").len(), 1);
+    Ok(())
+}
+
+/// Uma compra no Pix, à espera do pagamento. Devolve o pedido.
+async fn waiting_pix(w: &Arc<World>, c: &Checkout) -> Result<String, String> {
+    *w.charge.lock().map_err(|e| e.to_string())? = Some("pending".into());
+    let mut b = body(12_500);
+    b["payment"] = json!({ "method": "pix" });
+    let r = post(c, &b, 1).await;
+    assert!(r.status < 300, "{}", r.body);
+    w.calls("orders", "create_order")[0]["order_id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "sem pedido".into())
+}
+
+#[tokio::test]
+async fn cancelado_no_atendimento_segue_o_caminho_do_abandono() -> Result<(), String> {
+    let w = Arc::new(World::default());
+    let c = checkout(&w)?;
+    let order = waiting_pix(&w, &c).await?;
+    let cancelled = event(
+        "orders",
+        "orders.sale.cancelled.v1",
+        "sal_01A",
+        &json!({ "sale_id": "sal_01A", "order_id": order, "storefront_id": STF }),
+    )
+    .map_err(|p| p.code)?;
+    // Um evento por vitrine: o abandono acontece uma vez.
+    for _ in 0..2 {
+        CancelledOrders(c.clone())
+            .handle(&cancelled)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    assert_eq!(w.calls("catalog", "release").len(), 1);
+    assert_eq!(w.calls("orders", "cancel").len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pagamento_que_chega_depois_do_cancelamento_nao_confirma() -> Result<(), String> {
+    let w = Arc::new(World::default());
+    let c = checkout(&w)?;
+    let order = waiting_pix(&w, &c).await?;
+    *w.cancelled.lock().map_err(|e| e.to_string())? = true;
+    let paid = event(
+        "payments",
+        "payments.pix.paid.v1",
+        &order,
+        &json!({ "order_id": order }),
+    )
+    .map_err(|p| p.code)?;
+    PaymentEvents(c.clone())
+        .handle(&paid)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    // Não confirma o estoque: solta a reserva. O abandono faz o payments estornar.
+    assert_eq!(w.calls("catalog", "commit").len(), 0);
     assert_eq!(w.calls("catalog", "release").len(), 1);
     Ok(())
 }

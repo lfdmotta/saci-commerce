@@ -216,9 +216,125 @@ pub fn redact(text: &str) -> String {
     saci_mask::mask(text).into_owned()
 }
 
+/// Troca endereço escrito por extenso: logradouro seguido de número, e CEP
+/// (história 09, S-29). Nome solto não é reconhecido: é um risco declarado.
+///
+/// ```
+/// use saci_commerce_kit::text::redact_address;
+/// assert_eq!(
+///     redact_address("Moro na Rua das Flores, 120, perto da praça"),
+///     "Moro na [ENDEREÇO], perto da praça"
+/// );
+/// assert_eq!(redact_address("A peça é de rua, 3 cores"), "A peça é de rua, 3 cores");
+/// ```
+#[must_use]
+pub fn redact_address(text: &str) -> String {
+    /// Palavras entre o logradouro e o número.
+    const REACH: usize = 7;
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i];
+        if is_cep(word) {
+            out.push(replaced(word, "[CEP]"));
+            i += 1;
+            continue;
+        }
+        if is_street(word) {
+            // O nome da via começa logo depois: "rua, 3 cores" não é endereço.
+            let named = !word.ends_with(',')
+                && words
+                    .get(i + 1)
+                    .is_some_and(|w| w.chars().any(char::is_alphabetic));
+            let end = (i + 2..words.len().min(i + 2 + REACH))
+                .take_while(|j| {
+                    !words[j - 1].ends_with(['.', '!', '?', ';', '\n']) || words[j - 1].len() <= 4
+                })
+                .find(|j| is_house_number(words[*j]));
+            if let (true, Some(end)) = (named, end) {
+                out.push(replaced(words[end], "[ENDEREÇO]"));
+                i = end + 1;
+                continue;
+            }
+        }
+        out.push(word.to_owned());
+        i += 1;
+    }
+    out.join(" ")
+}
+
+/// Mantém a pontuação do fim.
+fn replaced(word: &str, with: &str) -> String {
+    let kept = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+    format!("{with}{}", &word[kept.len()..])
+}
+
+fn is_street(word: &str) -> bool {
+    let w = normalize(word);
+    matches!(
+        w.trim_matches(|c: char| !c.is_alphanumeric()),
+        "rua"
+            | "r"
+            | "avenida"
+            | "av"
+            | "travessa"
+            | "tv"
+            | "alameda"
+            | "al"
+            | "praca"
+            | "rodovia"
+            | "estrada"
+            | "ladeira"
+            | "viela"
+            | "largo"
+            | "beco"
+    ) && (w.len() > 2 || w.ends_with('.'))
+}
+
+fn is_house_number(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let digits = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    (1..=6).contains(&digits.len())
+        && w.len() - digits.len() <= 1
+        && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_cep(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric());
+    w.len() == 9
+        && w.bytes().enumerate().all(|(i, b)| {
+            if i == 5 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endereco_por_extenso_sai_do_texto() {
+        for (text, clean) in [
+            ("Av. Beira Mar 4260, apto 12", "[ENDEREÇO], apto 12"),
+            (
+                "entrega na R. João Cordeiro, 55b.",
+                "entrega na [ENDEREÇO].",
+            ),
+            ("cep 60165-121", "cep [CEP]"),
+            (
+                "A rua é estreita. Comprei 2 peças",
+                "A rua é estreita. Comprei 2 peças",
+            ),
+            ("Chegou dia 12, sem a tampa", "Chegou dia 12, sem a tampa"),
+            ("", ""),
+        ] {
+            assert_eq!(redact_address(text), clean, "{text}");
+        }
+    }
 
     #[test]
     fn normalizes_and_slugifies() {

@@ -36,7 +36,7 @@ Com o `saci-payments-dev` no ar (`task dev` no `saci-payments`, porta 8789), sub
 
 ### Com o saci-finance de verdade
 
-Com o `saci-finance-dev` no ar (`task dev` no `saci-finance`, porta 8790), suba este servidor também com `SACI_DEV_FINANCE_URL=http://localhost:8790`: `/v1/finance/*` passa a ser repassado a ele com a conta **e o papel na vitrine** conferidos aqui (`x-saci-dev-account`, `x-saci-dev-storefront`, `x-saci-dev-role`: o Financeiro é só da pessoa responsável), o alvo interno `finance` (`sale_payment`, os valores da venda no painel) vai para `/internal/finance` dele, os eventos que ele assina (`payments.*`, `orders.sale.delivered.v1`, `orders.return.opened.v1`, `shipping.label.purchased.v1`) são entregues em `POST /dev/events` de lá, e `finance.payout.sent.v1` chega aqui (o `orders` marca as vendas como `invoiced`). O finance busca as vendas de cada pedido pago em `POST /internal/orders` daqui (`sales_for_finance`, só de `127.0.0.1`). Detalhes em `saci-finance/local-env/README.md` e `src/finance_bridge.rs`.
+Com o `saci-finance-dev` no ar (`task dev` no `saci-finance`, porta 8790), suba este servidor também com `SACI_DEV_FINANCE_URL=http://localhost:8790`: `/v1/finance/*` passa a ser repassado a ele com a conta **e o papel na vitrine** conferidos aqui (`x-saci-dev-account`, `x-saci-dev-storefront`, `x-saci-dev-role`: o Financeiro é só da pessoa responsável), o alvo interno `finance` (`sale_payment`, os valores da venda no painel) vai para `/internal/finance` dele, os eventos que ele assina (`payments.*`, `orders.sale.delivered.v1`, `orders.return.opened.v1`, `orders.return.closed.v1`, `shipping.label.purchased.v1`) são entregues em `POST /dev/events` de lá, e `finance.payout.sent.v1` chega aqui (o `orders` marca as vendas como `invoiced`). O finance busca as vendas de cada pedido pago em `POST /internal/orders` daqui (`sales_for_finance`, só de `127.0.0.1`). Detalhes em `saci-finance/local-env/README.md` e `src/finance_bridge.rs`.
 
 ### Com o saci-assistant de verdade (a Caipora)
 
@@ -94,6 +94,27 @@ Só de `127.0.0.1` (ou `::1`), mesmo com `SACI_DEV_BIND=0.0.0.0`. Detalhes em `s
 Compra (#35): sem conta, o contato é confirmado antes de pagar (`POST /v1/identity/guest-contact-verifications` e `/{id}/confirm`, código `123456`); sem isso, `contact-verification-required`. Com `SACI_DEV_IDENTITY_URL`, o `saci-identity-dev` manda os eventos `identity.*` para o `POST /dev/events` daqui, e é assim que os pedidos de visitante chegam à conta.
 
 KYC do sandbox (como o `kyc-gateway` do `saci-identity`, ADR 0010: a conferência responde na hora e a divergência só baixa a nota de fraude, lida em `fraud_score`): nascimento de menor de 18 anos → `underage` (a única recusa); conta sem CPF → `document-required`; nascimento em 1º de janeiro → nota com `birth_date` 0; CNPJ começando por `00` → `cnpj_active` 0, por `99` → `qsa_name` 0, por `88` → `address` 0, por `77` → `company_age` 0 (empresa aberta há menos de 30 dias).
+
+### Atendimento a quem compra (história 09)
+
+Ao subir (e no `POST /dev/reset`), a Marina ganha **um pedido de cada situação**, com números `4900NN` e datas contadas de agora: aguardando pagamento, pago, em produção, personalizado em produção, enviado, atrasado, entregue hoje, há 7 dias e há 8 dias, personalizado entregue e personalizado pago, com a produção por começar. Todos do Ateliê Barro Vivo, para a Helena ver o outro lado. Só de `127.0.0.1`. Detalhes em `src/support_simulations.rs`.
+
+| Rota | Para |
+| --- | --- |
+| `GET /dev/support/examples` | Situação, id e número dos pedidos de exemplo |
+| `POST /dev/support/examples?account=<id>` | Criar outra remessa (sem `account`, para a Marina) |
+| `POST /dev/clock/advance` `{ "days", "hours", "minutes" }` | Adiantar o relógio de `orders`, `checkout` e `support` e rodar as varreduras: avisos de 50% e 80% do prazo, vencimento, lembrete de postagem, fim da etiqueta |
+| `POST /dev/support/sweep` | Rodar as varreduras sem mexer no relógio |
+| `POST /dev/support/service-hours` `{ "from", "to", "closed_dates", "closed_today" }` | Trocar o horário da equipe; sem corpo, volta ao de `domains/support/config/regras.yaml` |
+| `POST /dev/orders/{id}/ship` e `/deliver` | Enviar ou entregar agora todas as vendas do pedido |
+| `POST /dev/orders/{id}/return/posted` e `/received` | A transportadora recebe a devolução ou a entrega à vitrine (pelo webhook assinado) |
+| `POST /dev/orders/{id}/return/expire` | Vencer o prazo de postagem: na primeira vez corre outro igual, na segunda a devolução se encerra |
+
+- O relógio só anda para a frente, e só o de `orders`, `checkout` e `support`. Sessões, envio de imagens e o `saci-finance-dev` seguem a hora de verdade. `POST /dev/reset` não o volta: reinicie o servidor.
+- O arquivo `regras.yaml` é relido quando muda, sem reiniciar.
+- Um evento que um consumidor ainda não pode tratar volta à fila local até 5 vezes, como no SQS.
+- Integração sem modelo, por critério de aceitação (prazos, aceite com o payments fora, 1.000 protocolos em paralelo, cancelar x enviar, regras recarregadas, repasse retido): `node local-env/scripts/atendimento-e2e.mjs`. Sobe os servidores em portas próprias (18787 a 18791); compile antes os dev do `saci-commerce`, do `saci-payments` e do `saci-finance`.
+- A jornada inteira (compra, protocolo, aceite, postagem, estorno, repasse), com o `saci-payments-dev`, o `saci-finance-dev` e a Caipora: `node local-env/aceitacao/atendimento.mjs fake`, no `saci-assistant`.
 
 ### Teste ponta a ponta
 

@@ -43,6 +43,9 @@ pub struct Limits {
     pub memory_bytes: u64,
     /// Tempo total do worker.
     pub timeout: Duration,
+    /// Lê e confere o QR Code. Desligado nas fotos de evidência do atendimento
+    /// (história 09), em que uma etiqueta fotografada não é motivo de recusa.
+    pub check_qr: bool,
 }
 
 impl Default for Limits {
@@ -52,6 +55,7 @@ impl Default for Limits {
             min_side: 600,
             memory_bytes: 1024 * 1024 * 1024,
             timeout: Duration::from_secs(20),
+            check_qr: true,
         }
     }
 }

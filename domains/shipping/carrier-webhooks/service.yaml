@@ -19,6 +19,7 @@ logging:
 events:
   publishes:
     - shipping.tracking.updated.v1
+    - shipping.return.updated.v1
   consumes: []
 slo:
   availability: 99.9

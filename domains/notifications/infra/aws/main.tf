@@ -64,8 +64,8 @@ module "domain" {
     }
     dispatcher = {
       function    = "dispatcher"
-      description = "Avisos de pedidos, vendas, chamados e repasses"
-      event_types = ["checkout.order.confirmed.v1", "orders.sale.shipped.v1", "orders.sale.delivered.v1", "support.ticket.opened.v1", "finance.payout.sent.v1", "orders.customization.requested.v1", "orders.customization.answered.v1", "orders.customization.closed.v1"]
+      description = "Avisos de pedidos, vendas, chamados, atendimentos e repasses"
+      event_types = ["checkout.order.confirmed.v1", "orders.sale.shipped.v1", "orders.sale.delivered.v1", "support.ticket.opened.v1", "finance.payout.sent.v1", "orders.customization.requested.v1", "orders.customization.answered.v1", "orders.customization.closed.v1", "orders.sale.due_soon.v1", "support.case.resolved.v1", "support.case.updated.v1"]
     }
   }
 

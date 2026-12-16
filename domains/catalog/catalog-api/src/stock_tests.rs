@@ -201,3 +201,68 @@ async fn publica_stock_changed_so_quando_muda() -> Result<(), String> {
     assert_eq!(stock_events(&sink), before + 1, "igual não publica");
     Ok(())
 }
+
+/// História 09, S-19: a peça de uma venda cancelada volta ao estoque uma vez só.
+#[tokio::test]
+async fn restock_soma_uma_vez_por_resolucao() -> Result<(), String> {
+    let (c, r) = seeded().await?;
+    let start = stored(&c, &r.id).await?.stock;
+    let restock = |resolution: &'static str, quantity: u32| {
+        let body = json!({ "listing_id": r.id, "quantity": quantity, "resolution_id": resolution });
+        let c = &c;
+        async move { c.call("restock", body).await.map_err(|p| p.code) }
+    };
+    assert_eq!(restock("res_1", 2).await?["restocked"], true);
+    assert_eq!(restock("res_1", 2).await?["restocked"], false);
+    assert_eq!(stored(&c, &r.id).await?.stock, start + 2);
+    // Outra resolução é outra devolução.
+    assert_eq!(restock("res_2", 1).await?["restocked"], true);
+    assert_eq!(stored(&c, &r.id).await?.stock, start + 3);
+    assert_eq!(restock("res_3", 0).await, Err("validation-failed".into()));
+    // Negativo nem chega a ser lido.
+    let negative = json!({ "listing_id": r.id, "quantity": -1, "resolution_id": "res_4" });
+    assert!(c.call("restock", negative).await.is_err());
+    let missing = json!({ "listing_id": "lst_nada", "quantity": 1, "resolution_id": "res_5" });
+    assert_eq!(
+        c.call("restock", missing).await.map_err(|p| p.code),
+        Err("not-found".into())
+    );
+    assert_eq!(stored(&c, &r.id).await?.stock, start + 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restock_em_paralelo_soma_uma_vez() -> Result<(), String> {
+    let (c, r) = seeded().await?;
+    let start = stored(&c, &r.id).await?.stock;
+    let body = json!({ "listing_id": r.id, "quantity": 1, "resolution_id": "res_1" });
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let (c, body) = (c.clone(), body.clone());
+        tasks.push(tokio::spawn(async move { c.call("restock", body).await }));
+    }
+    let mut applied = 0;
+    for task in tasks {
+        let out = task.await.map_err(|e| e.to_string())?.map_err(|p| p.code)?;
+        applied += u32::from(out["restocked"] == true);
+    }
+    assert_eq!(applied, 1);
+    assert_eq!(stored(&c, &r.id).await?.stock, start + 1);
+    Ok(())
+}
+
+/// A função da Caipora não alcança o estoque.
+#[tokio::test]
+async fn a_caipora_nao_mexe_no_estoque() -> Result<(), String> {
+    let (c, r) = seeded().await?;
+    let restricted = saci_commerce_kit::internal::Restricted {
+        inner: Arc::new(c.clone()),
+        ops: crate::internal::ASSISTANT_OPS,
+    };
+    let body = json!({ "listing_id": r.id, "quantity": 1, "resolution_id": "res_1" });
+    assert_eq!(
+        restricted.call("restock", body).await.map_err(|p| p.code),
+        Err("forbidden".into())
+    );
+    Ok(())
+}

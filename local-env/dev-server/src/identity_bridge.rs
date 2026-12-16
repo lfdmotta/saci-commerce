@@ -183,16 +183,18 @@ impl Bridge {
         self.register_targets(local, &["identity", "kyc"]);
     }
 
+    /// Um alvo interno do outro servidor (`/internal/{alvo}`).
+    pub(crate) fn target(&self, target: &'static str) -> std::sync::Arc<dyn InternalHandler> {
+        std::sync::Arc::new(Remote {
+            bridge: self.clone(),
+            target,
+        })
+    }
+
     /// Troca os alvos internos dados pelos do outro servidor (`/internal/{alvo}`).
     pub(crate) fn register_targets(&self, local: &LocalInternal, targets: &[&'static str]) {
         for target in targets.iter().copied() {
-            local.register(
-                target,
-                std::sync::Arc::new(Remote {
-                    bridge: self.clone(),
-                    target,
-                }),
-            );
+            local.register(target, self.target(target));
         }
     }
 }

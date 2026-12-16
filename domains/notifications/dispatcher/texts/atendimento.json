@@ -1,0 +1,60 @@
+{
+  "_doc": "Avisos push do atendimento (história 09, S-13 e S-18). {protocolo}: número do atendimento; {nome}: primeiro nome de quem comprou; {venda}: número da venda; {motivo}: lista `reasons`; {detalhes}: \"Valor: R$ 138,00. 1 foto.\"; {limite}: \"14 de dezembro, às 12h\" no horário de Brasília. Sem ponto de exclamação nem emoji.",
+  "resolved": {
+    "cancelled": {
+      "title": "Compra cancelada",
+      "body": "O seu atendimento {protocolo} foi concluído. Veja o comprovante."
+    },
+    "refunded": {
+      "title": "Reembolso feito",
+      "body": "O seu atendimento {protocolo} foi concluído. Veja o comprovante."
+    },
+    "partially_refunded": {
+      "title": "Reembolso parcial feito",
+      "body": "O seu atendimento {protocolo} foi concluído. Veja o comprovante."
+    },
+    "replaced": {
+      "title": "Uma peça nova vai para você",
+      "body": "O seu atendimento {protocolo} foi concluído. Acompanhe o envio em Meus pedidos."
+    },
+    "answered": {
+      "title": "Atendimento concluído",
+      "body": "O seu atendimento {protocolo} foi encerrado. Se precisar, reabra em até 30 dias."
+    }
+  },
+  "updated": {
+    "solution_ready": {
+      "title": "Há uma solução para você",
+      "body": "Veja a proposta do atendimento {protocolo} e diga se aceita."
+    },
+    "execution_failed": {
+      "title": "Uma pessoa da equipe assumiu",
+      "body": "A solução do atendimento {protocolo} não foi concluída. A equipe responde até {limite}."
+    },
+    "deadline_missed": {
+      "title": "A sua resposta atrasou",
+      "body": "O prazo do atendimento {protocolo} passou. O supervisor da equipe já foi avisado."
+    },
+    "return_post_reminder": {
+      "title": "Falta postar a devolução",
+      "body": "Poste a peça do atendimento {protocolo} com o código que está no app."
+    }
+  },
+  "complaint": {
+    "title": "Reclamação na venda {venda}",
+    "body": "{nome}: {motivo}. {detalhes} Para contestar, fale com a equipe em até 5 dias úteis."
+  },
+  "due_soon": {
+    "title": "Envio perto do prazo",
+    "body": "Uma venda sua precisa ser postada até {limite}."
+  },
+  "reasons": {
+    "not_as_described": "peça diferente do anúncio",
+    "defective": "peça com defeito",
+    "missing_item": "faltou uma peça",
+    "not_received": "a compra não chegou",
+    "wrong_charge": "cobrança errada",
+    "changed_mind": "desistiu da compra",
+    "other": "outro motivo"
+  }
+}
