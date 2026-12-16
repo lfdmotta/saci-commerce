@@ -28,6 +28,7 @@
 //! | `CASE#<id>` | `RCP#<n>` | [`receipts::Receipt`], só inclusão |
 //! | `CPROTO#<protocolo>` | `META` | atendimento de um protocolo |
 //! | `CACC#<conta>`, `CSTF#<vitrine>`, `CORD#<pedido>`, `CMONTH#<aaaa-mm>` | `<data>#<id>` | [`record::IndexEntry`] |
+//! | `CMONEY#<resumo de quem comprou>` | `META` | trava do limite de estornos sem devolução |
 //! | `CQUEUE#<fila>` | `<prazo>#<id>` | [`record::IndexEntry`] dos que ainda andam |
 
 mod draft;

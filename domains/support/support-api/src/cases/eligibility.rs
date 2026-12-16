@@ -164,6 +164,8 @@ pub(crate) struct Facts<'a> {
     pub today: Date,
     /// Estornos sem devolução já aceitos na janela, fora este atendimento.
     pub money_cases: u32,
+    /// Soluções já aceitas em outros atendimentos da mesma venda.
+    pub settled: &'a [SolutionType],
     /// Valor cobrado duas vezes, comprovado no `payments`.
     pub double_charge: Option<i64>,
 }
@@ -446,7 +448,9 @@ fn withdrawal(case: &CaseRecord, order: &OrderFacts, sale: &SaleFacts, f: &Facts
             },
         );
     }
-    if returning(sale) {
+    // Com outra peça já enviada, devolver uma e receber tudo de volta deixaria
+    // a pessoa com a outra de graça: quem decide é a equipe.
+    if returning(sale) || f.settled.contains(&SolutionType::Replacement) {
         return Verdict::Team(Trigger::TeamDecides);
     }
     // Sem entrega registrada, vale como dentro do prazo.
@@ -571,8 +575,11 @@ fn complaint(case: &CaseRecord, order: &OrderFacts, sale: &SaleFacts, f: &Facts<
     let Some((value, pieces, whole)) = sale.value_of(&case.items) else {
         return Verdict::Missing(vec!["items"]);
     };
-    // Sem foto, outro motivo, entrega contestada ou devolução em curso: pessoa.
+    // Sem foto, outro motivo, entrega contestada, devolução em curso ou segunda
+    // reclamação da mesma venda: pessoa. Sem isso, cada reclamação nova daria
+    // outro abatimento ou outra peça.
     if reason == Reason::Other
+        || f.settled.iter().any(|s| *s != SolutionType::Cancellation)
         || (reason == Reason::NotReceived && sale.delivered_at.is_some())
         || (matches!(reason, Reason::NotAsDescribed | Reason::Defective)
             && case.evidence.is_empty())

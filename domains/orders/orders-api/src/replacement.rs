@@ -38,7 +38,8 @@ impl Orders {
     ///
     /// # Errors
     /// `solution-not-allowed` com peça personalizada, sob encomenda ou sem
-    /// estoque, e com uma remessa de volta em curso.
+    /// estoque, com uma remessa de volta em curso e na segunda reposição da
+    /// mesma venda.
     pub async fn create_replacement(&self, r: &CreateReplacement) -> Result<Value, Problem> {
         let id = derived("sal", &r.resolution_id)?;
         let existing = self
@@ -183,6 +184,13 @@ impl Orders {
                 .ok_or_else(not_found)?;
             if order.sale_ids.iter().any(|s| s == id) {
                 return Ok(());
+            }
+            // Uma reposição por venda. A versão do pedido, conferida na gravação,
+            // fecha a corrida entre dois atendimentos.
+            for other in &order.sale_ids {
+                if self.sale(other).await?.0.replacement_of.as_ref() == Some(&original.id) {
+                    return Err(problem("solution-not-allowed"));
+                }
             }
             let sale = SaleRecord {
                 id: id.to_owned(),

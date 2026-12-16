@@ -202,6 +202,16 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// Dinheiro de volta com a peça ficando com quem comprou: tem limite por
+    /// conta. A cobrança em dobro não conta.
+    #[must_use]
+    pub const fn money_without_return(&self) -> bool {
+        matches!(
+            self.kind,
+            SolutionType::PartialRefund | SolutionType::Refund
+        ) && !self.duplicate_charge
+    }
+
     /// O cartão do contrato.
     #[must_use]
     pub fn public(&self) -> Value {
@@ -407,12 +417,7 @@ impl CaseRecord {
     pub fn money_without_return(&self) -> Option<&str> {
         self.solution
             .as_ref()
-            .filter(|s| {
-                matches!(
-                    s.offer.kind,
-                    SolutionType::PartialRefund | SolutionType::Refund
-                ) && !s.offer.duplicate_charge
-            })
+            .filter(|s| s.offer.money_without_return())
             .map(|s| s.accepted_at.as_str())
     }
 
@@ -478,6 +483,8 @@ impl CaseRecord {
             due_at: self.due_at.clone(),
             human_at: self.human.as_ref().map(|h| h.requested_at.clone()),
             money_at: self.money_without_return().map(str::to_owned),
+            sale_id: self.sale_id.clone(),
+            solution: self.solution.as_ref().map(|s| s.offer.kind),
             wake_at: self.wake_at,
         }
     }
@@ -524,6 +531,12 @@ pub struct IndexEntry {
     /// Quando aceitou um estorno sem devolução (limite por conta).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub money_at: Option<String>,
+    /// A venda, para achar o que já foi resolvido nela.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sale_id: Option<String>,
+    /// A solução aceita.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solution: Option<SolutionType>,
     /// Quando a varredura deve olhar de novo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_at: Option<u64>,
@@ -535,7 +548,14 @@ impl IndexEntry {
     pub fn summary(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
-            for k in ["human_at", "money_at", "storefront_id", "wake_at"] {
+            for k in [
+                "human_at",
+                "money_at",
+                "sale_id",
+                "solution",
+                "storefront_id",
+                "wake_at",
+            ] {
                 o.remove(k);
             }
         }

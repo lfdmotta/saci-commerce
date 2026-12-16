@@ -1068,6 +1068,16 @@ async fn reposicao_com_preco_zero_entra_em_a_fazer() -> Result<(), String> {
     let list: Value =
         serde_json::from_str(&f.orders.handle(req).await.body).map_err(|e| e.to_string())?;
     assert_eq!(list["items"][0]["replacement_of"], sale.as_str());
+    // Com estoque, a segunda reposição da mesma venda também é recusada.
+    f.world.put_stock("lst_01TIGELA", 1);
+    let twice = json!({ "resolution_id": "res_01D", "sale_id": sale, "items": items });
+    assert_eq!(
+        f.call("create_replacement", twice).await,
+        refused("solution-not-allowed")
+    );
+    let released = f.world.of("release");
+    assert_eq!(released[0]["order_id"], "res_01D", "a reserva foi solta");
+    f.world.put_stock("lst_01TIGELA", 0);
     // Sem estoque: recusa, e nada é criado.
     let none = json!({ "resolution_id": "res_01C", "sale_id": sale, "items": items });
     assert_eq!(

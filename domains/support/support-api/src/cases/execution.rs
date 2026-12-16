@@ -69,6 +69,12 @@ impl Support {
             else {
                 return Err(problem("solution-not-allowed"));
             };
+            // O limite de estornos sem devolução vale entre atendimentos.
+            let guard = if offer.money_without_return() {
+                self.money_guard(&case).await?
+            } else {
+                None
+            };
             let mut d = self.draft(case, stored);
             // A situação pode ter mudado desde o cartão (envio, estoque, outro
             // estorno). Com o `orders` fora, vale o que foi oferecido.
@@ -103,6 +109,13 @@ impl Support {
             }
             if version != offer.version {
                 return Err(self.solution_changed(&d.case).await?);
+            }
+            if let Some(op) = guard {
+                // Com o `orders` fora, a avaliação de cima não contou.
+                if self.money_limit_reached(&d.case).await? {
+                    return Err(problem("service-unavailable"));
+                }
+                d.also(op);
             }
             let receipt = match offer.kind {
                 // O comprovante do cancelamento só sai se ele valer: a vitrine
@@ -252,7 +265,9 @@ impl Support {
                 "payments",
                 "refund",
                 &json!({
-                    "order_id": order, "refund_id": format!("rfd_{}", suffix(&s.resolution_id)),
+                    // Pelo pedido, não pelo atendimento: dois atendimentos da
+                    // mesma cobrança em dobro chegam ao mesmo estorno.
+                    "order_id": order, "refund_id": format!("rfd_{}D", suffix(order)),
                     "amount": amount, "reason": "Cobrança em dobro", "source": "support",
                 }),
             )

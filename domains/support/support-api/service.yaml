@@ -16,6 +16,27 @@ routes:
     access: USER
   - route: POST /v1/support/me/tickets/{protocol}/resolve
     access: USER
+  # Atendimento a quem compra (história 09). A posse é a conta dona ou o código
+  # de acompanhamento em X-Case-Claim, conferidos no serviço: o esquema de rotas
+  # ainda não tem o nível CLAIM, então a rota é PUB com token opcional.
+  - route: GET /v1/support/me/cases
+    access: USER
+  - route: POST /v1/support/cases/lookup
+    access: PUB
+  - route: GET /v1/support/cases/{case_id}
+    access: PUB
+  - route: POST /v1/support/cases/{case_id}/messages
+    access: PUB
+  - route: POST /v1/support/cases/{case_id}/human
+    access: PUB
+  - route: POST /v1/support/cases/{case_id}/solutions/{solution_id}/accept
+    access: PUB
+  - route: POST /v1/support/cases/{case_id}/reopen
+    access: PUB
+  - route: GET /v1/support/cases/{case_id}/receipts/{number}
+    access: PUB
+  - route: GET /v1/support/cases/{case_id}/history
+    access: PUB
 data:
   stores:
     - name: saci-<env>-support
@@ -29,8 +50,15 @@ events:
     - support.ticket.opened.v1
     - support.ticket.message_added.v1
     - support.ticket.resolved.v1
+    - support.case.opened.v1
+    - support.case.updated.v1
+    - support.case.escalated.v1
+    - support.case.resolved.v1
+    - support.case.deadline_alert.v1
   consumes:
     - assistant.handoff.requested.v1
+    - assistant.case.advanced.v1
+    - orders.return.closed.v1
 slo:
   availability: 99.9
   latency_p99_ms: 300

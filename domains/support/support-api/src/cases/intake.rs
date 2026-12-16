@@ -525,6 +525,61 @@ impl Support {
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
+    /// As soluções já aceitas nesta venda, em outros atendimentos.
+    async fn settled(&self, case: &CaseRecord) -> Result<Vec<SolutionType>, Problem> {
+        let (Some(order), Some(sale)) = (&case.order_id, &case.sale_id) else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .store
+            .query_all(format!("CORD#{order}"), String::new())
+            .await?
+            .iter()
+            .filter_map(|i| i.parse::<IndexEntry>().ok())
+            .filter(|e| e.id != case.id && e.sale_id.as_ref() == Some(sale))
+            .filter_map(|e| e.solution)
+            .collect())
+    }
+
+    /// A trava do limite de estornos sem devolução, lida **antes** de contar.
+    ///
+    /// Devolve a escrita que entra na transação do aceite: dois aceites ao mesmo
+    /// tempo, em atendimentos diferentes, disputam este item, e quem perde conta
+    /// de novo. A chave leva só o resumo de quem comprou.
+    pub(crate) async fn money_guard(&self, case: &CaseRecord) -> Result<Option<WriteOp>, Problem> {
+        let who = match (&case.account_id, &case.order_id) {
+            (Some(account), _) => account,
+            (None, Some(order)) => order,
+            (None, None) => return Ok(None),
+        };
+        let window = self
+            .rules_of(case)
+            .limits
+            .caipora
+            .money_without_return
+            .window_days;
+        let pk = format!("CMONEY#{}", sha256_hex(who.as_bytes()));
+        let held = self.store.load::<Value>(&pk, META).await?;
+        let item = Item::new(pk, META, &json!({ "case_id": case.id }))?
+            .expiring(self.clock.epoch() + u64::from(window) * 86_400);
+        Ok(Some(match held {
+            Some((_, version)) => WriteOp::replace(item, version),
+            None => WriteOp::create(item),
+        }))
+    }
+
+    /// Estornos sem devolução já aceitos na janela da regra.
+    pub(crate) async fn money_limit_reached(&self, case: &CaseRecord) -> Result<bool, Problem> {
+        let limit = self
+            .rules_of(case)
+            .limits
+            .caipora
+            .money_without_return
+            .clone();
+        let since = self.clock.now() - time::Duration::days(i64::from(limit.window_days));
+        Ok(self.money_cases(case, since).await? >= limit.max)
+    }
+
     /// Cobrança em dobro: duas cobranças pagas no registro do pedido. Devolve o
     /// valor da segunda. Sem resposta do `payments`, a equipe confere.
     async fn double_charge(&self, case: &CaseRecord) -> Option<i64> {
@@ -582,11 +637,13 @@ impl Support {
         let window = time::Duration::days(i64::from(
             rules.limits.caipora.money_without_return.window_days,
         ));
+        let settled = self.settled(case).await?;
         let facts = Facts {
             rules: &rules,
             opened: super::eligibility::day_of(&case.opened_at).unwrap_or_else(|| local_day(now)),
             today: local_day(now),
             money_cases: self.money_cases(case, now - window).await?,
+            settled: &settled,
             double_charge: self.double_charge(case).await,
         };
         Ok(assess(case, order, &facts))

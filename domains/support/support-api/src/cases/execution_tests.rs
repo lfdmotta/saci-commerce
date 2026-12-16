@@ -279,7 +279,7 @@ async fn cobranca_em_dobro_estorna_pelo_payments() -> Test {
     assert!(
         asked["refund_id"]
             .as_str()
-            .is_some_and(|i| i.starts_with("rfd_"))
+            .is_some_and(|i| i == format!("rfd_{}D", ORDER.trim_start_matches("ord_")))
     );
     Ok(())
 }

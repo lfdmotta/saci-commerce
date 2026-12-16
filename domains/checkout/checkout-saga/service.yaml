@@ -29,6 +29,7 @@ events:
     - payments.charge.authorized.v1
     - payments.pix.expired.v1
     - payments.charge.failed.v1
+    - orders.sale.cancelled.v1
 slo:
   availability: 99.9
   latency_p99_ms: 1500

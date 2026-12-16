@@ -18,6 +18,10 @@ routes:
     access: SELLER:pedidos
   - route: GET /v1/orders/me/sales/{sale_id}
     access: SELLER:pedidos
+  - route: POST /v1/orders/me/sales/{sale_id}/production
+    access: SELLER:pedidos
+  - route: GET /v1/orders/me/sales/{sale_id}/evidence/{upload_id}
+    access: SELLER:pedidos
   - route: POST /v1/orders/me/sales/{sale_id}/ready
     access: SELLER:pedidos
   - route: POST /v1/orders/me/sales/{sale_id}/shipment
@@ -61,9 +65,14 @@ events:
     - orders.sale.ready.v1
     - orders.sale.shipped.v1
     - orders.sale.delivered.v1
+    - orders.sale.due_soon.v1
+    - orders.sale.cancelled.v1
+    - orders.return.opened.v1
+    - orders.return.closed.v1
   consumes:
     - shipping.label.purchased.v1
     - shipping.tracking.updated.v1
+    - shipping.return.updated.v1
     - finance.payout.sent.v1
     - identity.account.guest_orders_claimed.v1
 slo:
