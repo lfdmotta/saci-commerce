@@ -770,13 +770,16 @@ impl Support {
         ) {
             return Err(invalid("trigger", "Motivo inválido."));
         }
+        // A repetição de quem pediu sem prova nenhuma ainda não tem o código.
+        let owned = |case: &CaseRecord| {
+            let same_conversation = r.owner.count() == 0
+                && case.account_id.is_none()
+                && case.conversation_id.as_deref() == Some(&r.conversation_id);
+            r.owner.proves(case) || same_conversation
+        };
         match self.load_case(&r.case_id).await {
             Ok((case, _)) => {
-                // A repetição de quem pediu sem prova nenhuma ainda não tem o código.
-                let same_conversation = r.owner.count() == 0
-                    && case.account_id.is_none()
-                    && case.conversation_id.as_deref() == Some(&r.conversation_id);
-                if !r.owner.proves(&case) && !same_conversation {
+                if !owned(&case) {
                     return Err(not_found());
                 }
                 let case = self.call_team(&r.case_id, r).await?;
@@ -800,6 +803,10 @@ impl Support {
         let case = self
             .create(&opening, eight_digits, |d| ask_human(d, r))
             .await?;
+        // Dois pedidos ao mesmo tempo: `create` pode devolver o que entrou antes.
+        if !owned(&case) {
+            return Err(not_found());
+        }
         self.opened(&case).await
     }
 
